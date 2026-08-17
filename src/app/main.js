@@ -258,8 +258,22 @@ els.mobileToolsButton.addEventListener("click", toggleMobileTools);
 els.clearActiveFiltersButton.addEventListener("click", clearAllFilters);
 els.exportMenuButton.addEventListener("click", (event) => openExportPopover(event.currentTarget));
 els.closeExportPopoverButton.addEventListener("click", closeExportPopover);
-els.exportFormatSelect.addEventListener("change", updateExportPanel);
-els.exportSplitCountInput.addEventListener("input", updateExportPanel);
+els.exportFormatSelect.addEventListener("change", () => updateExportPanel());
+els.exportSplitModeSelect.addEventListener("change", () => updateExportPanel());
+els.exportSplitCountInput.addEventListener("input", () => updateExportPanel());
+els.exportSplitRowsInput.addEventListener("input", () => updateExportPanel());
+els.exportSplitSizeInput.addEventListener("input", () => updateExportPanel());
+els.exportFillEvenButton.addEventListener("click", fillExportRangesEvenly);
+els.exportFillRowsButton.addEventListener("click", fillExportRangesByRows);
+els.exportFillSizeButton.addEventListener("click", fillExportRangesBySize);
+els.exportRepairRangesButton.addEventListener("click", repairExportRangeList);
+els.exportAddRangeButton.addEventListener("click", addExportRange);
+els.exportSplitCutButton.addEventListener("click", cutExportRangeAtRow);
+els.exportSplitCutInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  cutExportRangeAtRow();
+});
 els.selectionCopyButton.addEventListener("click", copySelection);
 els.selectionEditButton.addEventListener("click", beginCellEdit);
 els.selectionHighlightButton.addEventListener("click", () => {
@@ -319,6 +333,7 @@ els.saveCellEditButton.addEventListener("click", saveCellEdit);
 els.cancelCellEditButton.addEventListener("click", cancelCellEdit);
 els.undoLastActionButton.addEventListener("click", undoLastAction);
 els.redoLastActionButton.addEventListener("click", redoLastAction);
+els.highlightMenuButton.addEventListener("click", toggleHighlightMenu);
 els.highlightYellowOption.addEventListener("click", () => applySelectedHighlight("yellow"));
 els.highlightBlueOption.addEventListener("click", () => applySelectedHighlight("blue"));
 els.highlightPinkOption.addEventListener("click", () => applySelectedHighlight("pink"));
@@ -346,12 +361,9 @@ els.loadMoreDetailButton.addEventListener("click", () => {
 });
 els.closeModalButton.addEventListener("click", closeModal);
 els.modalBackdrop.addEventListener("click", (event) => {
-  if (event.target === els.modalBackdrop && Date.now() < state.modalSuppressBackdropClickUntil) {
-    event.preventDefault();
-    event.stopPropagation();
-    return;
-  }
-  if (event.target === els.modalBackdrop) closeModal();
+  if (event.target !== els.modalBackdrop) return;
+  // 在 modal 内部按下、拖到遮罩上松手（划选文字、拖 resize 手柄）不算点了遮罩
+  if (isOutsideInteraction(event, els.modalBackdrop.querySelector(".modal"))) closeModal();
 });
 els.modalSearchInput.addEventListener("input", () => {
   state.modalVisibleChars = MODAL_CHUNK;
@@ -573,34 +585,42 @@ els.contextMenu.addEventListener("click", (event) => {
   closeContextMenu();
 });
 document.addEventListener("pointerdown", handleDocumentPointerDown);
+// 判据是 isOutsideInteraction：click 路径和 pointerdown 落点都在弹层之外才关闭，
+// 这样在弹层里划选文字、拖到外面松手就不会误关。
 document.addEventListener("click", (event) => {
-  if (!eventPathContains(event, els.columnsPopover) && !eventPathContains(event, els.columnsButton)) {
+  if (isOutsideInteraction(event, els.columnsPopover, els.columnsButton)) {
     els.columnsPopover.classList.remove("open");
     els.columnsButton.setAttribute("aria-expanded", "false");
   }
-  if (
-    !eventPathContains(event, els.clipboardImportPopover) &&
-    !eventPathContains(event, els.clipboardImportButton) &&
-    !eventPathContains(event, els.emptyClipboardImportButton)
-  ) {
+  if (isOutsideInteraction(
+    event,
+    els.clipboardImportPopover,
+    els.clipboardImportButton,
+    els.emptyClipboardImportButton,
+  )) {
     closeClipboardImportPopover();
   }
-  if (!eventPathContains(event, els.addColumnPopover) && !eventPathContains(event, els.addColumnButton)) {
+  if (isOutsideInteraction(event, els.addColumnPopover, els.addColumnButton)) {
     closeAddColumnPopover();
   }
-  if (!eventPathContains(event, els.concatenateColumnPopover) && !eventPathContains(event, els.concatenateColumnButton)) {
+  if (isOutsideInteraction(event, els.concatenateColumnPopover, els.concatenateColumnButton)) {
     closeConcatenateColumnPopover();
   }
-  if (!eventPathContains(event, els.columnFilterPopover) && !eventPathHasSelector(event, ".header-filter-button")) {
+  if (
+    isOutsideInteraction(event, els.columnFilterPopover) &&
+    !eventPathHasSelector(event, ".header-filter-button") &&
+    !interactionOriginMatches(".header-filter-button")
+  ) {
     closeColumnFilterMenu();
   }
-  if (!eventPathContains(event, els.exportPopover) && !eventPathContains(event, els.exportMenuButton)) {
+  if (isOutsideInteraction(event, els.exportPopover, els.exportMenuButton)) {
     closeExportPopover();
   }
-  if (!eventPathContains(event, els.rowFilterPopover) && !eventPathContains(event, els.rowFilterButton)) {
+  if (isOutsideInteraction(event, els.rowFilterPopover, els.rowFilterButton)) {
     closeRowFilterPopover();
   }
-  if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
+  if (isOutsideInteraction(event, els.highlightMenu)) closeHighlightMenu();
+  if (isOutsideInteraction(event, els.contextMenu)) closeContextMenu();
 });
 document.addEventListener("pointermove", onResizeMove);
 document.addEventListener("pointerup", stopResize);
@@ -627,6 +647,7 @@ document.addEventListener("keydown", (event) => {
     closeExportPopover();
     closeRowFilterPopover();
     closeContextMenu();
+    closeHighlightMenu();
     closeModal();
     els.columnsPopover.classList.remove("open");
     els.columnsButton.setAttribute("aria-expanded", "false");

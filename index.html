@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-3KH+oWR5+dRMJv1AYNaG/Y4xCkS3Rha0VCmxcAJwv3I='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-t7o50bosMJlUTditfQix8TVxeNLR1Ecs9b4MoPd5TF0='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -1427,8 +1427,9 @@
         grid-template-columns: repeat(3, 36px);
       }
 
-      .highlight-menu:hover .highlight-popover,
-      .highlight-menu:focus-within .highlight-popover {
+      /* 由点击开合，不再用 :hover —— 面板比按钮宽且挂在下方，斜向移动会穿过一块
+         两个盒子都不覆盖的死区，hover 触发时面板会在半路消失。 */
+      .highlight-menu.open .highlight-popover {
         display: grid;
       }
 
@@ -1811,6 +1812,86 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+
+      .export-split-panel {
+        display: grid;
+        gap: 8px;
+        margin: 0 12px;
+        padding: 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        background: var(--panel-2);
+      }
+
+      .export-split-cut,
+      .export-split-fill {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .export-split-cut {
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .export-split-cut label,
+      .export-split-cut span {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      /* 份数多起来时列表自己滚动，弹层高度不跟着长 */
+      .export-split-ranges {
+        display: grid;
+        gap: 6px;
+        max-height: 220px;
+        overflow-y: auto;
+      }
+
+      .export-range-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .export-range-label {
+        flex: 0 0 62px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .export-range-input {
+        flex: 0 0 82px;
+        min-width: 0;
+      }
+
+      .export-range-count {
+        flex: 1 1 auto;
+        font-size: 11px;
+      }
+
+      .export-range-remove {
+        flex: 0 0 auto;
+      }
+
+      .export-split-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .export-split-foot #exportSplitStatus {
+        text-align: right;
+      }
+
+      #exportSplitStatus.error {
+        color: var(--danger);
       }
 
       .export-popover .popover-actions {
@@ -3324,7 +3405,7 @@
                 <button id="undoLastActionButton" disabled>撤回上一步</button>
                 <button id="redoLastActionButton" disabled>恢复撤回</button>
                 <div class="highlight-menu" id="highlightMenu">
-                  <button id="highlightMenuButton" disabled>高亮</button>
+                  <button id="highlightMenuButton" aria-haspopup="true" aria-expanded="false" disabled>高亮</button>
                   <div class="highlight-popover" id="highlightPopover">
                     <button class="highlight-button yellow" id="highlightYellowOption" aria-label="黄色高亮" title="黄色高亮" disabled></button>
                     <button class="highlight-button blue" id="highlightBlueOption" aria-label="蓝色高亮" title="蓝色高亮" disabled></button>
@@ -3503,10 +3584,50 @@
           </select>
         </label>
         <label>
+          拆分方式
+          <select id="exportSplitModeSelect" disabled>
+            <option value="none" selected>不拆分</option>
+            <option value="count">按份数均分</option>
+            <option value="rows">按每份行数</option>
+            <option value="size">按目标文件大小</option>
+            <option value="custom">自定义范围</option>
+          </select>
+        </label>
+        <label id="exportSplitCountLabel" hidden>
           拆分文件数
           <input class="export-split-input" id="exportSplitCountInput" type="number" min="1" step="1" value="1" disabled />
         </label>
+        <label id="exportSplitRowsLabel" hidden>
+          每份行数
+          <input class="export-split-input" id="exportSplitRowsInput" type="number" min="1" step="1" value="100000" disabled />
+        </label>
+        <label id="exportSplitSizeLabel" hidden>
+          每份大小 (MB)
+          <input class="export-split-input" id="exportSplitSizeInput" type="number" min="1" step="1" value="10" disabled />
+        </label>
       </div>
+
+      <div class="export-split-panel" id="exportSplitPanel" hidden>
+        <div class="export-split-cut" id="exportSplitCut" hidden>
+          <label for="exportSplitCutInput">在第</label>
+          <input class="export-split-input" id="exportSplitCutInput" type="number" min="1" step="1" placeholder="500" />
+          <span>行后</span>
+          <button class="ghost" id="exportSplitCutButton">切分</button>
+        </div>
+        <div class="export-split-fill" id="exportSplitFill" hidden>
+          <span class="muted">重新填充：</span>
+          <button class="ghost" id="exportFillEvenButton">均分 N 份</button>
+          <button class="ghost" id="exportFillRowsButton">每份 N 行</button>
+          <button class="ghost" id="exportFillSizeButton">按目标大小</button>
+          <button class="ghost" id="exportRepairRangesButton">检查并修正</button>
+        </div>
+        <div class="export-split-ranges" id="exportSplitRanges" role="group" aria-label="拆分行范围"></div>
+        <div class="export-split-foot" id="exportSplitFoot">
+          <button class="ghost" id="exportAddRangeButton" hidden>再切一份</button>
+          <span id="exportSplitStatus"></span>
+        </div>
+      </div>
+
       <div class="export-preview" id="exportFilenamePreview"></div>
       <div class="popover-actions">
         <button class="primary" id="exportCsvButton" disabled>导出筛选结果</button>
@@ -10631,6 +10752,238 @@ self.onmessage = (event) => {
         return maxColumns;
       }
 
+      // 导出拆分的范围规划。所有行号都是**当前视图内的序号**（1 起、含两端），与行筛选
+      // 的 range 口径一致：导出的本来就是筛选排序后的视图，源文件行号在这里没有意义。
+      //
+      // 这里全是纯函数，不碰 DOM、不读 state。拆分决定了导出文件的内容边界，属于正确性
+      // 的一部分，必须能脱离浏览器单独测。
+
+      const EXPORT_SPLIT_MODES = ["none", "count", "rows", "size", "custom"];
+      // 份数上限。"每份 1 行"或"每份 1 KB"这类参数会要求上百万个文件，既写不完也没有
+      // 意义；超过上限的规划直接返回空，由调用方给出明确报错，而不是悄悄少切几份。
+      const EXPORT_SPLIT_MAX_PARTS = 500;
+
+      function toExportRowCount(value) {
+        const count = Math.floor(Number(value));
+        return Number.isFinite(count) && count > 0 ? count : 0;
+      }
+
+      // 把一段连续行按份数均分。余数摊到前面几份，份数才真正等于用户要的数量：
+      // 旧的 `ceil(total / parts)` 切法在 5 行拆 4 份时只会切出 3 份。
+      function planEvenExportRanges(totalRows, partCount) {
+        const total = toExportRowCount(totalRows);
+        const requested = toExportRowCount(partCount) || 1;
+        if (!total) return [];
+        const parts = Math.min(requested, total);
+        if (parts > EXPORT_SPLIT_MAX_PARTS) return [];
+        const ranges = [];
+        const base = Math.floor(total / parts);
+        const remainder = total % parts;
+        let start = 1;
+        for (let index = 0; index < parts; index += 1) {
+          const size = base + (index < remainder ? 1 : 0);
+          ranges.push({ start, end: start + size - 1 });
+          start += size;
+        }
+        return ranges;
+      }
+
+      function planExportRangesByRowsPerPart(totalRows, rowsPerPart) {
+        const total = toExportRowCount(totalRows);
+        const size = toExportRowCount(rowsPerPart);
+        if (!total || !size) return [];
+        if (Math.ceil(total / size) > EXPORT_SPLIT_MAX_PARTS) return [];
+        const ranges = [];
+        for (let start = 1; start <= total; start += size) {
+          ranges.push({ start, end: Math.min(total, start + size - 1) });
+        }
+        return ranges;
+      }
+
+      // averageRowBytes 由调用方估算（大文件模式用 文件大小/行数，内存模式采样若干行）。
+      // 估算值只决定每份多少行，切出来的边界仍然是精确的行号。
+      function planExportRangesByTargetBytes(totalRows, averageRowBytes, targetBytes) {
+        const average = Number(averageRowBytes);
+        const target = Number(targetBytes);
+        if (!Number.isFinite(average) || average <= 0) return [];
+        if (!Number.isFinite(target) || target <= 0) return [];
+        return planExportRangesByRowsPerPart(totalRows, Math.max(1, Math.floor(target / average)));
+      }
+
+      // 越界裁剪、首尾颠倒纠正、丢掉空范围，**保持调用方给的顺序**。
+      // 自定义范围要用这个：列表里的"第 N 份"必须和导出的 _partN 是同一份，
+      // 排序会让两者错开。**不合并重叠**：导出两段互相重叠的样本是合理需求。
+      function clampExportRanges(ranges, totalRows) {
+        const total = toExportRowCount(totalRows);
+        if (!total) return [];
+        const clamped = [];
+        for (const range of ranges || []) {
+          const rawStart = Math.floor(Number(range?.start));
+          const rawEnd = Math.floor(Number(range?.end));
+          if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) continue;
+          const start = Math.max(1, Math.min(rawStart, rawEnd));
+          const end = Math.min(total, Math.max(rawStart, rawEnd));
+          if (start > total || end < 1 || end < start) continue;
+          clamped.push({ start, end });
+        }
+        return clamped;
+      }
+
+      // 裁剪后再按起点排序。空隙/重叠检测和一键修正需要有序输入。
+      function normalizeExportRanges(ranges, totalRows) {
+        return clampExportRanges(ranges, totalRows)
+          .sort((left, right) => left.start - right.start || left.end - right.end);
+      }
+
+      // 在**未经裁剪**的范围上做检查，越界这类问题才报得出来。
+      function findExportRangeProblems(ranges, totalRows) {
+        const total = toExportRowCount(totalRows);
+        const problems = [];
+        const list = Array.isArray(ranges) ? ranges : [];
+        if (!list.length) {
+          problems.push({ type: "empty", detail: "还没有任何拆分范围" });
+          return problems;
+        }
+
+        const invalid = list.filter((range) => {
+          const start = Math.floor(Number(range?.start));
+          const end = Math.floor(Number(range?.end));
+          return !Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start;
+        }).length;
+        if (invalid) problems.push({ type: "invalid", detail: `${invalid} 个范围填写不完整或结束行小于起始行` });
+
+        const outOfBounds = list.filter((range) => Math.floor(Number(range?.end)) > total).length;
+        if (outOfBounds) {
+          problems.push({ type: "out-of-bounds", detail: `${outOfBounds} 个范围超出当前视图的 ${total.toLocaleString()} 行` });
+        }
+
+        if (list.length > EXPORT_SPLIT_MAX_PARTS) {
+          problems.push({ type: "too-many", detail: `份数 ${list.length.toLocaleString()} 超过上限 ${EXPORT_SPLIT_MAX_PARTS}` });
+        }
+
+        const sorted = normalizeExportRanges(list, total);
+        let overlaps = 0;
+        let gaps = 0;
+        let cursor = 0;
+        for (const range of sorted) {
+          if (range.start <= cursor) overlaps += 1;
+          else if (range.start > cursor + 1) gaps += 1;
+          cursor = Math.max(cursor, range.end);
+        }
+        if (overlaps) problems.push({ type: "overlap", detail: `${overlaps} 处范围与前一段重叠` });
+        if (gaps) problems.push({ type: "gap", detail: `${gaps} 处行号空隙不会被导出` });
+        if (cursor > 0 && cursor < total) {
+          problems.push({ type: "tail", detail: `第 ${(cursor + 1).toLocaleString()}～${total.toLocaleString()} 行没有包含在任何范围里` });
+        }
+        return problems;
+      }
+
+      // 一键修正：裁掉越界、去掉重叠、把空隙补成独立的一份。修完的结果覆盖完整、
+      // 互不重叠——这是"把整个视图切成若干份"这个意图的规范形式。
+      function repairExportRanges(ranges, totalRows) {
+        const total = toExportRowCount(totalRows);
+        if (!total) return [];
+        const sorted = normalizeExportRanges(ranges, total);
+        if (!sorted.length) return [{ start: 1, end: total }];
+        const repaired = [];
+        let cursor = 0;
+        for (const range of sorted) {
+          const start = Math.max(range.start, cursor + 1);
+          if (start > range.end) continue;
+          // 空隙补成自己的一份，而不是悄悄把相邻那份撑大
+          if (start > cursor + 1) repaired.push({ start: cursor + 1, end: start - 1 });
+          repaired.push({ start, end: range.end });
+          cursor = range.end;
+        }
+        if (cursor < total) repaired.push({ start: cursor + 1, end: total });
+        return repaired;
+      }
+
+      // 在第 afterRow 行之后切分：把包含该行的那一份切成两份，其余不动。
+      // "把 4000 行拆成 500 + 3500"就是「在第 500 行后切分」，比手工改两个边界可靠得多。
+      // 切点已经是某一份的边界（或落在范围之外）时返回 null，由调用方给出说明。
+      function splitExportRangeAt(ranges, afterRow, totalRows) {
+        const total = toExportRowCount(totalRows);
+        const cut = Math.floor(Number(afterRow));
+        if (!total || !Number.isFinite(cut) || cut < 1 || cut >= total) return null;
+        const list = clampExportRanges(ranges, total);
+        const index = list.findIndex((range) => cut >= range.start && cut < range.end);
+        if (index < 0) return null;
+        const target = list[index];
+        return [
+          ...list.slice(0, index),
+          { start: target.start, end: cut },
+          { start: cut + 1, end: target.end },
+          ...list.slice(index + 1),
+        ];
+      }
+
+      // 这条边界是不是两份共用的（严格相邻）。**必须在编辑开始时判断一次**：
+      // 输入框清空的中间态会把 end 变成 0，之后每次按键都会误判成"本来就不相邻"，
+      // 联动因此静默失效——把 1~500 改成 1~800 时后一份还留在 501，凭空多出重叠。
+      function isSharedExportBoundary(ranges, index, edge) {
+        const list = ranges || [];
+        const target = list[index];
+        if (!target) return false;
+        if (edge === "end") {
+          const neighbour = list[index + 1];
+          return Boolean(neighbour) && Number(target.end) + 1 === Number(neighbour.start);
+        }
+        const neighbour = list[index - 1];
+        return Boolean(neighbour) && Number(neighbour.end) + 1 === Number(target.start);
+      }
+
+      // 改一份的边界时，原本紧挨着它的那一份跟着走。用户改的是"那条分界线"，
+      // 不是两个独立的数字——分开编辑会让中间态一直报空隙，还得记得改第二个。
+      // options.linked 由调用方在编辑开始时用 isSharedExportBoundary 定好；缺省时
+      // 按当前状态推导（一次性调用够用）。故意留的空隙和重叠不碰。
+      // 联动不能把邻居挤成空范围，挤不动就只改当前这一份，交给校验去提示。
+      function moveExportRangeBoundary(ranges, index, edge, value, totalRows, options = {}) {
+        const total = toExportRowCount(totalRows);
+        const list = (ranges || []).map((range) => ({ start: Number(range.start), end: Number(range.end) }));
+        const target = list[index];
+        if (!target) return list;
+        const parsed = Math.floor(Number(value));
+        const next = Number.isFinite(parsed) ? parsed : 0;
+        const linked = options.linked === undefined
+          ? isSharedExportBoundary(list, index, edge)
+          : Boolean(options.linked);
+        // 正在敲键的中间态（清空、越界）不动邻居，只落当前这一格
+        const sane = next >= 1 && next <= total;
+
+        if (edge === "end") {
+          target.end = next;
+          const neighbour = list[index + 1];
+          if (linked && sane && neighbour && next + 1 <= neighbour.end) neighbour.start = next + 1;
+          return list;
+        }
+
+        target.start = next;
+        const neighbour = list[index - 1];
+        if (linked && sane && neighbour && next - 1 >= neighbour.start) neighbour.end = next - 1;
+        return list;
+      }
+
+      function summarizeExportRanges(ranges) {
+        const list = Array.isArray(ranges) ? ranges : [];
+        let coveredRows = 0;
+        for (const range of list) coveredRows += Math.max(0, range.end - range.start + 1);
+        return { partCount: list.length, coveredRows };
+      }
+
+      // 统一入口：按 plan.mode 产出最终范围。plan 里未用到的字段可以缺省。
+      function resolveExportSplitRanges(plan, totalRows) {
+        const total = toExportRowCount(totalRows);
+        if (!total) return [];
+        const mode = EXPORT_SPLIT_MODES.includes(plan?.mode) ? plan.mode : "none";
+        if (mode === "count") return planEvenExportRanges(total, plan.partCount);
+        if (mode === "rows") return planExportRangesByRowsPerPart(total, plan.rowsPerPart);
+        if (mode === "size") return planExportRangesByTargetBytes(total, plan.averageRowBytes, plan.targetBytes);
+        // 自定义范围保持用户排的顺序，"第 N 份"才对得上 _partN
+        if (mode === "custom") return clampExportRanges(plan.ranges, total);
+        return [{ start: 1, end: total }];
+      }
+
       const PREVIEW_LIMIT = 500;
       const DETAIL_CHUNK = 100000;
       const MODAL_CHUNK = 100000;
@@ -10734,7 +11087,25 @@ self.onmessage = (event) => {
         exportSummary: document.getElementById("exportSummary"),
         exportFilenamePreview: document.getElementById("exportFilenamePreview"),
         exportFormatSelect: document.getElementById("exportFormatSelect"),
+        exportSplitModeSelect: document.getElementById("exportSplitModeSelect"),
+        exportSplitCountLabel: document.getElementById("exportSplitCountLabel"),
         exportSplitCountInput: document.getElementById("exportSplitCountInput"),
+        exportSplitRowsLabel: document.getElementById("exportSplitRowsLabel"),
+        exportSplitRowsInput: document.getElementById("exportSplitRowsInput"),
+        exportSplitSizeLabel: document.getElementById("exportSplitSizeLabel"),
+        exportSplitSizeInput: document.getElementById("exportSplitSizeInput"),
+        exportSplitPanel: document.getElementById("exportSplitPanel"),
+        exportSplitCut: document.getElementById("exportSplitCut"),
+        exportSplitCutInput: document.getElementById("exportSplitCutInput"),
+        exportSplitCutButton: document.getElementById("exportSplitCutButton"),
+        exportSplitFill: document.getElementById("exportSplitFill"),
+        exportFillEvenButton: document.getElementById("exportFillEvenButton"),
+        exportFillRowsButton: document.getElementById("exportFillRowsButton"),
+        exportFillSizeButton: document.getElementById("exportFillSizeButton"),
+        exportRepairRangesButton: document.getElementById("exportRepairRangesButton"),
+        exportSplitRanges: document.getElementById("exportSplitRanges"),
+        exportAddRangeButton: document.getElementById("exportAddRangeButton"),
+        exportSplitStatus: document.getElementById("exportSplitStatus"),
         gridViewport: document.getElementById("gridViewport"),
         gridCanvas: document.getElementById("gridCanvas"),
         headerRow: document.getElementById("headerRow"),
@@ -10773,6 +11144,7 @@ self.onmessage = (event) => {
         cancelCellEditButton: document.getElementById("cancelCellEditButton"),
         highlightMenu: document.getElementById("highlightMenu"),
         highlightMenuButton: document.getElementById("highlightMenuButton"),
+        highlightPopover: document.getElementById("highlightPopover"),
         highlightYellowOption: document.getElementById("highlightYellowOption"),
         highlightBlueOption: document.getElementById("highlightBlueOption"),
         highlightPinkOption: document.getElementById("highlightPinkOption"),
@@ -10929,7 +11301,12 @@ self.onmessage = (event) => {
         modalCell: null,
         modalSplitResize: null,
         modalResize: null,
-        modalSuppressBackdropClickUntil: 0,
+        // 自定义拆分范围（视图内行序号，1 起含两端）。只有"自定义范围"模式读它，
+        // 其余模式每次按参数重新规划，避免两份状态互相打架。
+        exportCustomRanges: [],
+        // 最近一次 pointerdown 的落点。click 的 target 是 mousedown/mouseup 目标的最近
+        // 共同祖先，只看它会把"在弹层里划选文字然后拖出去松手"误判成"点了弹层外面"。
+        lastPointerDownTarget: null,
         worker: null,
         largeLoadWatchdog: 0,
         largeDataWorker: null,
@@ -11982,6 +12359,48 @@ self.onmessage = (event) => {
         link.click();
         link.remove();
         URL.revokeObjectURL(url);
+      }
+
+      // 拆分导出时逐份调用 showSaveFilePicker 会连弹 N 次系统对话框。支持目录选择的
+      // 浏览器改成选一次目录、写 N 个文件；不支持的仍然退回逐份保存。
+      async function pickExportDirectory() {
+        if (!window.showDirectoryPicker) return { directory: null, cancelled: false };
+        try {
+          const directory = await window.showDirectoryPicker({ id: "file-viewer-export", mode: "readwrite" });
+          return { directory, cancelled: false };
+        } catch (error) {
+          if (error?.name === "AbortError") return { directory: null, cancelled: true };
+          // 权限被拒或环境不支持：退回逐份保存，不要让导出直接失败
+          return { directory: null, cancelled: false };
+        }
+      }
+
+      async function createDirectoryFileWritable(directory, filename) {
+        const handle = await directory.getFileHandle(filename, { create: true });
+        return handle.createWritable();
+      }
+
+      async function saveTextFileToDirectory(directory, filename, content, mime = "text/csv;charset=utf-8") {
+        const parts = normalizeTextParts(content);
+        const writable = await createDirectoryFileWritable(directory, filename);
+        try {
+          await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
+          await writable.close();
+        } catch (error) {
+          if (writable.abort) await writable.abort().catch(() => {});
+          throw error;
+        }
+      }
+
+      async function saveBinaryFileToDirectory(directory, filename, buffer, mime) {
+        const writable = await createDirectoryFileWritable(directory, filename);
+        try {
+          await writable.write(new Blob([buffer], { type: mime }));
+          await writable.close();
+        } catch (error) {
+          if (writable.abort) await writable.abort().catch(() => {});
+          throw error;
+        }
       }
 
       async function saveBinaryFile(filename, buffer, mime) {
@@ -14114,7 +14533,6 @@ self.onmessage = (event) => {
         } else if (state.pendingResizePoint) {
           applyPendingResize();
         }
-        const hadModalResize = Boolean(state.modalSplitResize || state.modalResize);
         const hadDetailResize = Boolean(state.detailResize);
         if (activeResize.handle?.hasPointerCapture?.(activeResize.pointerId)) {
           activeResize.handle.releasePointerCapture(activeResize.pointerId);
@@ -14124,7 +14542,8 @@ self.onmessage = (event) => {
         state.modalResize = null;
         state.detailResize = null;
         state.pendingResizePoint = null;
-        if (hadModalResize) state.modalSuppressBackdropClickUntil = Date.now() + 250;
+        // resize 手柄在 modal 内部，遮罩的关闭判据认 pointerdown 落点，
+        // 拖到遮罩上松手不会再被当成"点了遮罩"，不需要额外抑制这次 click。
         if (hadDetailResize) setDetailPanelWidth(getConfiguredDetailPanelWidth(), { persist: true });
         document.body.classList.remove("detail-resizing");
         document.body.style.cursor = "";
@@ -15056,6 +15475,7 @@ self.onmessage = (event) => {
         els.openModalButton.disabled = !hasSelection || isEditing;
         els.editCellButton.disabled = !hasSelection || isEditing;
         els.highlightMenuButton.disabled = !hasSelection || isEditing;
+        if (els.highlightMenuButton.disabled) closeHighlightMenu();
         els.highlightYellowOption.disabled = !hasSelection || isEditing;
         els.highlightBlueOption.disabled = !hasSelection || isEditing;
         els.highlightPinkOption.disabled = !hasSelection || isEditing;
@@ -15231,7 +15651,24 @@ self.onmessage = (event) => {
         return true;
       }
 
+      // 这个菜单以前只靠 CSS `:hover` 显示。色块面板比"高亮"按钮宽、又挂在按钮下方，
+      // 斜着往色块移动时会穿过一块"按钮右边、面板上边"的死区：两个盒子都不在 hover 里，
+      // 面板立刻消失，鼠标移得越快越容易切到。改成和其它弹层一致的点击开合。
+      function closeHighlightMenu() {
+        els.highlightMenu.classList.remove("open");
+        els.highlightMenuButton.setAttribute("aria-expanded", "false");
+      }
+
+      function toggleHighlightMenu() {
+        if (els.highlightMenuButton.disabled) return;
+        const open = !els.highlightMenu.classList.contains("open");
+        els.highlightMenu.classList.toggle("open", open);
+        els.highlightMenuButton.setAttribute("aria-expanded", String(open));
+        if (open) els.highlightYellowOption.focus();
+      }
+
       function applySelectedHighlight(color) {
+        closeHighlightMenu();
         if (!state.selected) return false;
         const { rowIndex, columnIndex } = state.selected;
         const changed = setManualHighlight(rowIndex, columnIndex, color);
@@ -15451,7 +15888,6 @@ self.onmessage = (event) => {
         state.modalVisibleStart = 0;
         els.modalSearchInput.value = els.detailSearchInput.value;
         els.modalFormatSelect.value = "auto";
-        state.modalSuppressBackdropClickUntil = 0;
         els.modalViewer.style.removeProperty("--modal-source-width");
         els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-width");
         els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-height");
@@ -15465,7 +15901,6 @@ self.onmessage = (event) => {
         state.modalCell = null;
         state.modalSplitResize = null;
         state.modalResize = null;
-        state.modalSuppressBackdropClickUntil = 0;
       }
 
       function openContextMenu(event, rowIndex, columnIndex) {
@@ -15481,6 +15916,7 @@ self.onmessage = (event) => {
       }
 
       function handleDocumentPointerDown(event) {
+        state.lastPointerDownTarget = event.target instanceof Node ? event.target : null;
         if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
       }
 
@@ -15488,6 +15924,25 @@ self.onmessage = (event) => {
         if (!element) return false;
         const path = typeof event.composedPath === "function" ? event.composedPath() : [];
         return path.length ? path.includes(element) : element.contains(event.target);
+      }
+
+      // 一次 click 的 target 是 mousedown 与 mouseup 目标的最近共同祖先。在弹层里按下、
+      // 拖到弹层外面松手（划选文字、拖 resize 手柄都会这样），click 就落在弹层外面，
+      // 只看 click 会把它当成"点了外面"而把弹层关掉——拖得越快越容易越界。
+      // 因此要求 click 路径和 pointerdown 的落点**都**在给定元素之外，才算外部交互。
+      function isOutsideInteraction(event, ...elements) {
+        const targets = elements.filter(Boolean);
+        if (targets.some((element) => eventPathContains(event, element))) return false;
+        const origin = state.lastPointerDownTarget;
+        if (!(origin instanceof Node) || !origin.isConnected) return true;
+        return !targets.some((element) => element === origin || element.contains(origin));
+      }
+
+      // 与 isOutsideInteraction 配套：按选择器判断时，pointerdown 的落点也要一起看。
+      function interactionOriginMatches(selector) {
+        const origin = state.lastPointerDownTarget;
+        if (!(origin instanceof Element) || !origin.isConnected) return false;
+        return Boolean(origin.closest(selector));
       }
 
       function eventPathHasSelector(event, selector) {
@@ -16737,7 +17192,13 @@ self.onmessage = (event) => {
         els.rowFilterButton.disabled = !state.rows.length;
         els.clearAllFiltersButton.disabled = !state.headers.length;
         els.exportFormatSelect.disabled = !state.rows.length;
+        els.exportSplitModeSelect.disabled = !state.rows.length;
         els.exportSplitCountInput.disabled = !state.rows.length;
+        els.exportSplitRowsInput.disabled = !state.rows.length;
+        els.exportSplitSizeInput.disabled = !state.rows.length;
+        // 换了数据集，上一个文件的拆分范围不能留下来继续用
+        els.exportSplitModeSelect.value = "none";
+        state.exportCustomRanges = [];
         els.exportCsvButton.disabled = !state.rows.length;
         els.exportMenuButton.disabled = !state.rows.length;
         updateClipboardImportButton();
@@ -17215,12 +17676,71 @@ self.onmessage = (event) => {
       }
 
       const LARGE_EXPORT_BATCH_ROWS = 10;
+      // 估算平均行字节数时最多采样这么多行。只用于"按目标大小"换算每份行数，
+      // 切出来的边界仍是精确行号，采样不准只会让文件大小偏离目标，不会切错。
+      const EXPORT_SIZE_SAMPLE_ROWS = 200;
+
+      function getExportSplitMode() {
+        return els.exportSplitModeSelect.value || "none";
+      }
+
+      function readExportNumberInput(input, fallback) {
+        const value = Math.floor(Number(input.value));
+        return Number.isFinite(value) && value > 0 ? value : fallback;
+      }
 
       function getExportSplitCount() {
-        const value = Math.floor(Number(els.exportSplitCountInput.value));
-        const splitCount = Number.isFinite(value) && value > 0 ? value : 1;
-        els.exportSplitCountInput.value = String(splitCount);
-        return splitCount;
+        return readExportNumberInput(els.exportSplitCountInput, 1);
+      }
+
+      function getExportSplitRowsPerPart() {
+        return readExportNumberInput(els.exportSplitRowsInput, 0);
+      }
+
+      function getExportSplitTargetBytes() {
+        return readExportNumberInput(els.exportSplitSizeInput, 0) * 1024 * 1024;
+      }
+
+      // 大文件模式拿不到全部行，用 文件大小/总行数；内存模式采样若干行，按导出后
+      // （转义 + 分隔符 + CRLF）的实际字节数平均。
+      function estimateExportRowBytes() {
+        const visibleColumns = getVisibleColumnIndexes();
+        if (!visibleColumns.length) return 0;
+        if (isLargeDataMode()) {
+          const size = Number(state.file?.size || 0);
+          const rows = Number(state.largeData?.rowCount || state.viewIndices.length || 0);
+          return size > 0 && rows > 0 ? size / rows : 0;
+        }
+        const sampleCount = Math.min(EXPORT_SIZE_SAMPLE_ROWS, state.viewIndices.length);
+        if (!sampleCount) return 0;
+        const step = Math.max(1, Math.floor(state.viewIndices.length / sampleCount));
+        const encoder = new TextEncoder();
+        let totalBytes = 0;
+        let sampled = 0;
+        for (let position = 0; position < state.viewIndices.length && sampled < sampleCount; position += step) {
+          const row = state.rows[state.viewIndices[position]];
+          if (!row) continue;
+          const line = visibleColumns.map((col) => escapeCsv(row[col] || "")).join(",");
+          // +2 是行尾的 CRLF，与 exportFilteredCsv 实际写出的一致
+          totalBytes += encoder.encode(line).byteLength + 2;
+          sampled += 1;
+        }
+        return sampled ? totalBytes / sampled : 0;
+      }
+
+      function getExportSplitPlan() {
+        return {
+          mode: getExportSplitMode(),
+          partCount: getExportSplitCount(),
+          rowsPerPart: getExportSplitRowsPerPart(),
+          targetBytes: getExportSplitTargetBytes(),
+          averageRowBytes: estimateExportRowBytes(),
+          ranges: state.exportCustomRanges,
+        };
+      }
+
+      function getExportSplitRanges() {
+        return resolveExportSplitRanges(getExportSplitPlan(), state.viewIndices.length);
       }
 
       function getExportBaseName() {
@@ -17327,20 +17847,253 @@ self.onmessage = (event) => {
         if (els.rowFilterPopover.classList.contains("open")) syncRowFilterControls();
       }
 
-      function updateExportPanel() {
+      // 边界联动改了邻居的数字，它的输入框和行数格要跟着刷新——但不能重建整块 DOM，
+      // 那会打断正在输入的光标。只把受影响的那一行同步过去。
+      function syncNeighbourRangeInputs(changedIndex) {
+        const rows = els.exportSplitRanges.querySelectorAll(".export-range-row");
+        for (const offset of [-1, 1]) {
+          const index = changedIndex + offset;
+          const range = state.exportCustomRanges[index];
+          const row = rows[index];
+          if (!range || !row) continue;
+          const inputs = row.querySelectorAll(".export-range-input");
+          if (inputs[0]) inputs[0].value = String(range.start);
+          if (inputs[1]) inputs[1].value = String(range.end);
+          const count = row.querySelector(".export-range-count");
+          const size = Number(range.end) - Number(range.start) + 1;
+          if (count) count.textContent = Number.isFinite(size) && size > 0 ? `${size.toLocaleString()} 行` : "无效";
+        }
+      }
+
+      // 自定义范围列表：每行一个「起始 / 结束 / 行数」，末尾一个删除按钮。
+      function renderExportRangeRows() {
+        const totalRows = state.viewIndices.length;
+        els.exportSplitRanges.innerHTML = "";
+        const editable = getExportSplitMode() === "custom";
+        const ranges = editable ? state.exportCustomRanges : getExportSplitRanges();
+        ranges.forEach((range, index) => {
+          const row = document.createElement("div");
+          row.className = "export-range-row";
+
+          const label = document.createElement("span");
+          label.className = "export-range-label";
+          label.textContent = `第 ${index + 1} 份`;
+          row.appendChild(label);
+
+          const count = document.createElement("span");
+          count.className = "export-range-count muted";
+          // 边敲边改时不重建整块 DOM（光标会被打断），所以这一格自己更新
+          const syncCount = (start, end) => {
+            const size = Math.floor(Number(end)) - Math.floor(Number(start)) + 1;
+            count.textContent = Number.isFinite(size) && size > 0 ? `${size.toLocaleString()} 行` : "无效";
+          };
+          syncCount(range.start, range.end);
+
+          const startInput = document.createElement("input");
+          startInput.type = "number";
+          startInput.min = "1";
+          startInput.className = "export-range-input";
+          startInput.value = String(range.start);
+          startInput.disabled = !editable;
+          startInput.setAttribute("aria-label", `第 ${index + 1} 份起始行`);
+          row.appendChild(startInput);
+
+          const dash = document.createElement("span");
+          dash.className = "muted";
+          dash.textContent = "～";
+          row.appendChild(dash);
+
+          const endInput = document.createElement("input");
+          endInput.type = "number";
+          endInput.min = "1";
+          endInput.className = "export-range-input";
+          endInput.value = String(range.end);
+          endInput.disabled = !editable;
+          endInput.setAttribute("aria-label", `第 ${index + 1} 份结束行`);
+          row.appendChild(endInput);
+          row.appendChild(count);
+
+          // 改的是一条分界线，紧挨着的那一份要跟着走，否则每次都得记着改第二个数字，
+          // 中间态还会一直报空隙。邻居被联动时它的输入框也要跟着刷新。
+          //
+          // 是否联动只在**拿到焦点时**判定一次：清空输入框会把 end 变成 0，
+          // 逐键重新判定会在第一次按键后就认为两份不再相邻，联动静默失效。
+          let linkedEdge = false;
+          const captureLink = (edge) => {
+            linkedEdge = isSharedExportBoundary(state.exportCustomRanges, index, edge);
+          };
+          const onRangeInput = (edge, input) => {
+            state.exportCustomRanges = moveExportRangeBoundary(
+              state.exportCustomRanges,
+              index,
+              edge,
+              input.value,
+              state.viewIndices.length,
+              { linked: linkedEdge },
+            );
+            syncCount(state.exportCustomRanges[index].start, state.exportCustomRanges[index].end);
+            syncNeighbourRangeInputs(index);
+            updateExportPanel({ keepRangeFocus: true });
+          };
+          startInput.addEventListener("focus", () => captureLink("start"));
+          endInput.addEventListener("focus", () => captureLink("end"));
+          startInput.addEventListener("input", () => onRangeInput("start", startInput));
+          endInput.addEventListener("input", () => onRangeInput("end", endInput));
+
+          if (editable) {
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "ghost export-range-remove";
+            remove.textContent = "删除";
+            remove.setAttribute("aria-label", `删除第 ${index + 1} 份`);
+            remove.addEventListener("click", () => {
+              state.exportCustomRanges.splice(index, 1);
+              updateExportPanel();
+            });
+            row.appendChild(remove);
+          }
+
+          els.exportSplitRanges.appendChild(row);
+        });
+
+        if (!ranges.length) {
+          const empty = document.createElement("div");
+          empty.className = "muted";
+          empty.textContent = totalRows
+            ? "当前参数切不出有效范围"
+            : "当前视图没有可导出的行";
+          els.exportSplitRanges.appendChild(empty);
+        }
+      }
+
+      function setExportCustomRanges(ranges) {
+        state.exportCustomRanges = ranges.map((range) => ({ start: range.start, end: range.end }));
+        els.exportSplitModeSelect.value = "custom";
+        updateExportPanel();
+      }
+
+      // 三个启发式按钮：把当前参数算出的范围灌进自定义列表，之后仍可逐行手改。
+      function fillExportRangesEvenly() {
+        setExportCustomRanges(planEvenExportRanges(state.viewIndices.length, getExportSplitCount()));
+      }
+
+      function fillExportRangesByRows() {
+        setExportCustomRanges(planExportRangesByRowsPerPart(state.viewIndices.length, getExportSplitRowsPerPart()));
+      }
+
+      function fillExportRangesBySize() {
+        const ranges = planExportRangesByTargetBytes(
+          state.viewIndices.length,
+          estimateExportRowBytes(),
+          getExportSplitTargetBytes(),
+        );
+        if (!ranges.length) {
+          els.exportSplitStatus.textContent = "无法按目标大小估算（行数或平均行大小为 0），请改用每份行数";
+          els.exportSplitStatus.classList.add("error");
+          return;
+        }
+        setExportCustomRanges(ranges);
+      }
+
+      function repairExportRangeList() {
+        setExportCustomRanges(repairExportRanges(state.exportCustomRanges, state.viewIndices.length));
+      }
+
+      // 「在第 N 行后切分」：把 4000 拆成 500 + 3500 只需要这一步。
+      function cutExportRangeAtRow() {
+        const totalRows = state.viewIndices.length;
+        const cut = Math.floor(Number(els.exportSplitCutInput.value));
+        const next = splitExportRangeAt(state.exportCustomRanges, cut, totalRows);
+        if (!next) {
+          els.exportSplitStatus.textContent = Number.isFinite(cut) && cut >= 1 && cut < totalRows
+            ? `第 ${cut.toLocaleString()} 行已经是某一份的边界，或不在任何范围内`
+            : `请输入 1 ～ ${Math.max(1, totalRows - 1).toLocaleString()} 之间的行号`;
+          els.exportSplitStatus.classList.add("error");
+          return;
+        }
+        setExportCustomRanges(next);
+        els.exportSplitCutInput.value = "";
+      }
+
+      // 「再切一份」：覆盖不全时先补上没被覆盖的尾巴，否则把最后一份对半切。
+      // 以前是追加一个 `{总行数, 总行数}` 的单行范围，和前一份重叠，一按就报错。
+      function addExportRange() {
+        const totalRows = state.viewIndices.length;
+        const ranges = clampExportRanges(state.exportCustomRanges, totalRows);
+        const covered = ranges.reduce((max, range) => Math.max(max, range.end), 0);
+        if (covered < totalRows) {
+          setExportCustomRanges([...ranges, { start: covered + 1, end: totalRows }]);
+          return;
+        }
+        const last = ranges[ranges.length - 1];
+        if (!last || last.end <= last.start) {
+          els.exportSplitStatus.textContent = "最后一份只有一行，切不开了；改用「在第 N 行后切分」指定切点";
+          els.exportSplitStatus.classList.add("error");
+          return;
+        }
+        const middle = last.start + Math.floor((last.end - last.start) / 2);
+        setExportCustomRanges(splitExportRangeAt(ranges, middle, totalRows) || ranges);
+      }
+
+      function syncExportSplitControls() {
+        const mode = getExportSplitMode();
+        const hasRows = state.viewIndices.length > 0;
+        els.exportSplitCountLabel.hidden = mode !== "count";
+        els.exportSplitRowsLabel.hidden = mode !== "rows";
+        els.exportSplitSizeLabel.hidden = mode !== "size";
+        els.exportSplitPanel.hidden = mode === "none";
+        els.exportSplitCut.hidden = mode !== "custom";
+        els.exportSplitFill.hidden = mode !== "custom";
+        els.exportAddRangeButton.hidden = mode !== "custom";
+        els.exportSplitCutInput.disabled = !hasRows;
+        els.exportSplitCutButton.disabled = !hasRows;
+        els.exportSplitCutInput.max = String(Math.max(1, state.viewIndices.length - 1));
+        els.exportSplitModeSelect.disabled = !hasRows;
+        els.exportSplitCountInput.disabled = !hasRows;
+        els.exportSplitRowsInput.disabled = !hasRows;
+        els.exportSplitSizeInput.disabled = !hasRows;
+      }
+
+      function updateExportPanel(options = {}) {
         const rowCount = state.viewIndices.length;
         const columnCount = getVisibleColumnIndexes().length;
         const format = els.exportFormatSelect.value.toUpperCase();
-        const splitCount = rowCount ? Math.min(getExportSplitCount(), rowCount) : 1;
+        const mode = getExportSplitMode();
         els.exportSummary.textContent = rowCount
           ? `将导出当前视图中的 ${rowCount.toLocaleString()} 行 × ${columnCount.toLocaleString()} 列。`
           : "当前视图没有可导出的行。";
+
+        syncExportSplitControls();
+        // 输入框正在被连续敲键时不要重建 DOM，否则光标会被打断
+        if (!options.keepRangeFocus) renderExportRangeRows();
+
+        const ranges = mode === "custom"
+          ? clampExportRanges(state.exportCustomRanges, rowCount)
+          : getExportSplitRanges();
+        const summary = summarizeExportRanges(ranges);
+        const problems = mode === "none" || !rowCount
+          ? []
+          : findExportRangeProblems(mode === "custom" ? state.exportCustomRanges : ranges, rowCount);
+
+        els.exportSplitStatus.classList.toggle("error", problems.some((problem) => (
+          problem.type === "empty" || problem.type === "invalid" || problem.type === "too-many"
+        )));
+        if (mode !== "none" && rowCount) {
+          const base = `${summary.partCount.toLocaleString()} 个文件 · 覆盖 ${summary.coveredRows.toLocaleString()} / ${rowCount.toLocaleString()} 行`;
+          els.exportSplitStatus.textContent = problems.length
+            ? `${base}；${problems.map((problem) => problem.detail).join("；")}`
+            : base;
+        } else {
+          els.exportSplitStatus.textContent = "";
+        }
+
         const extension = format === "XLSX" ? "xlsx" : "csv";
         const base = `${getExportBaseName()}-filtered`;
-        els.exportFilenamePreview.textContent = splitCount > 1
-          ? `${base}_part1.${extension} … ${base}_part${splitCount}.${extension}`
+        els.exportFilenamePreview.textContent = summary.partCount > 1
+          ? `${base}_part1.${extension} … ${base}_part${summary.partCount}.${extension}`
           : `${base}.${extension}`;
-        els.exportCsvButton.disabled = !rowCount;
+        // 切不出任何范围时不允许导出，否则会静默产出 0 个文件
+        els.exportCsvButton.disabled = !rowCount || !summary.partCount;
       }
 
       function closeExportPopover() {
@@ -17357,6 +18110,11 @@ self.onmessage = (event) => {
         closeRowFilterPopover();
         els.columnsPopover.classList.remove("open");
         els.columnsButton.setAttribute("aria-expanded", "false");
+        // 视图行数会随筛选变化，每次打开都把越界的自定义范围裁回来；空列表先播一整段。
+        const totalRows = state.viewIndices.length;
+        state.exportCustomRanges = state.exportCustomRanges.length
+          ? clampExportRanges(state.exportCustomRanges, totalRows)
+          : (totalRows ? [{ start: 1, end: totalRows }] : []);
         updateExportPanel();
         els.exportPopover.classList.add("open");
         els.exportMenuButton.setAttribute("aria-expanded", "true");
@@ -17369,19 +18127,17 @@ self.onmessage = (event) => {
         els.exportFormatSelect.focus();
       }
 
+      // 范围是视图内行序号（1 起含两端），这里换成真正的 row index 批次。
+      // 拆分策略的唯一出口：导出管线只认"给我一批行号"，因此改这里就够了。
       function getFilteredExportRowGroups() {
-        const rowIndexes = [...state.viewIndices];
-        if (!rowIndexes.length) return [];
-        const splitCount = Math.min(getExportSplitCount(), rowIndexes.length);
-        const rowsPerPart = Math.ceil(rowIndexes.length / splitCount);
-        const groups = [];
-        for (let index = 0; index < rowIndexes.length; index += rowsPerPart) {
-          groups.push(rowIndexes.slice(index, index + rowsPerPart));
-        }
-        return groups;
+        if (!state.viewIndices.length) return [];
+        const ranges = getExportSplitRanges();
+        return ranges
+          .map((range) => Array.from(state.viewIndices).slice(range.start - 1, range.end))
+          .filter((group) => group.length);
       }
 
-      async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "") {
+      async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", options = {}) {
         if (!state.rows.length) return;
         const visibleColumns = getVisibleColumnIndexes();
         const header = visibleColumns.map((col) => escapeCsv(state.headers[col])).join(",");
@@ -17389,7 +18145,10 @@ self.onmessage = (event) => {
           const indexes = Array.from(rowIndexes);
           const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
           const filename = `${base}-filtered${suffix}.csv`;
-          const target = await openTextFileWritable(filename);
+          // 已经选好目录时直接在目录里建文件，不再为每一份弹保存对话框
+          const target = options.directory
+            ? { writable: await createDirectoryFileWritable(options.directory, filename), cancelled: false }
+            : await openTextFileWritable(filename);
           if (target.cancelled) return false;
           if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
             throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
@@ -17427,7 +18186,9 @@ self.onmessage = (event) => {
         }
         if (chunk.length) parts.push(chunk.join(""));
         const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
-        await saveTextFile(`${base}-filtered${suffix}.csv`, parts);
+        const filename = `${base}-filtered${suffix}.csv`;
+        if (options.directory) await saveTextFileToDirectory(options.directory, filename, parts);
+        else await saveTextFile(filename, parts);
         return true;
       }
 
@@ -17441,7 +18202,7 @@ self.onmessage = (event) => {
         return matrix;
       }
 
-      async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "") {
+      async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", options = {}) {
         if (!state.rows.length) return;
         if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {
           throw new Error("大文件暂不支持 XLSX 导出；XLSX 必须在内存中构建完整工作簿，请改用流式 CSV 导出。");
@@ -17461,11 +18222,10 @@ self.onmessage = (event) => {
         }
         const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
         const buffer = await exportXlsxInWorker(matrix);
-        await saveBinaryFile(
-          `${base}-filtered${suffix}.xlsx`,
-          buffer,
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        );
+        const filename = `${base}-filtered${suffix}.xlsx`;
+        const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        if (options.directory) await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
+        else await saveBinaryFile(filename, buffer, mime);
         els.leftStatus.textContent = "已导出 XLSX 文件";
       }
 
@@ -17496,18 +18256,26 @@ self.onmessage = (event) => {
             showToast("当前视图没有可导出的行", { tone: "error" });
             return;
           }
+          // 多份导出先让用户选一次目录，避免每份都弹一次系统保存对话框
+          const picked = rowGroups.length > 1 ? await pickExportDirectory() : { directory: null, cancelled: false };
+          if (picked.cancelled) {
+            els.leftStatus.textContent = "已取消导出";
+            return;
+          }
+          const options = { directory: picked.directory };
           for (let partIndex = 0; partIndex < rowGroups.length; partIndex += 1) {
             const suffix = rowGroups.length > 1 ? `_part${partIndex + 1}` : "";
             if (els.exportFormatSelect.value === "xlsx") {
-              await exportFilteredXlsx(rowGroups[partIndex], suffix);
+              await exportFilteredXlsx(rowGroups[partIndex], suffix, options);
             } else {
-              const exported = await exportFilteredCsv(rowGroups[partIndex], suffix);
+              const exported = await exportFilteredCsv(rowGroups[partIndex], suffix, options);
               if (exported === false) return;
             }
           }
+          const exportedRows = rowGroups.reduce((total, group) => total + group.length, 0);
           const message = rowGroups.length > 1
-            ? `已导出 ${rowGroups.length} 个拆分文件`
-            : `已导出 ${state.viewIndices.length.toLocaleString()} 行 ${els.exportFormatSelect.value.toUpperCase()}`;
+            ? `已导出 ${rowGroups.length} 个拆分文件 · 共 ${exportedRows.toLocaleString()} 行`
+            : `已导出 ${exportedRows.toLocaleString()} 行 ${els.exportFormatSelect.value.toUpperCase()}`;
           els.leftStatus.textContent = message;
           closeExportPopover();
           showToast(message);
@@ -17777,8 +18545,22 @@ self.onmessage = (event) => {
       els.clearActiveFiltersButton.addEventListener("click", clearAllFilters);
       els.exportMenuButton.addEventListener("click", (event) => openExportPopover(event.currentTarget));
       els.closeExportPopoverButton.addEventListener("click", closeExportPopover);
-      els.exportFormatSelect.addEventListener("change", updateExportPanel);
-      els.exportSplitCountInput.addEventListener("input", updateExportPanel);
+      els.exportFormatSelect.addEventListener("change", () => updateExportPanel());
+      els.exportSplitModeSelect.addEventListener("change", () => updateExportPanel());
+      els.exportSplitCountInput.addEventListener("input", () => updateExportPanel());
+      els.exportSplitRowsInput.addEventListener("input", () => updateExportPanel());
+      els.exportSplitSizeInput.addEventListener("input", () => updateExportPanel());
+      els.exportFillEvenButton.addEventListener("click", fillExportRangesEvenly);
+      els.exportFillRowsButton.addEventListener("click", fillExportRangesByRows);
+      els.exportFillSizeButton.addEventListener("click", fillExportRangesBySize);
+      els.exportRepairRangesButton.addEventListener("click", repairExportRangeList);
+      els.exportAddRangeButton.addEventListener("click", addExportRange);
+      els.exportSplitCutButton.addEventListener("click", cutExportRangeAtRow);
+      els.exportSplitCutInput.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        cutExportRangeAtRow();
+      });
       els.selectionCopyButton.addEventListener("click", copySelection);
       els.selectionEditButton.addEventListener("click", beginCellEdit);
       els.selectionHighlightButton.addEventListener("click", () => {
@@ -17838,6 +18620,7 @@ self.onmessage = (event) => {
       els.cancelCellEditButton.addEventListener("click", cancelCellEdit);
       els.undoLastActionButton.addEventListener("click", undoLastAction);
       els.redoLastActionButton.addEventListener("click", redoLastAction);
+      els.highlightMenuButton.addEventListener("click", toggleHighlightMenu);
       els.highlightYellowOption.addEventListener("click", () => applySelectedHighlight("yellow"));
       els.highlightBlueOption.addEventListener("click", () => applySelectedHighlight("blue"));
       els.highlightPinkOption.addEventListener("click", () => applySelectedHighlight("pink"));
@@ -17865,12 +18648,9 @@ self.onmessage = (event) => {
       });
       els.closeModalButton.addEventListener("click", closeModal);
       els.modalBackdrop.addEventListener("click", (event) => {
-        if (event.target === els.modalBackdrop && Date.now() < state.modalSuppressBackdropClickUntil) {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
-        if (event.target === els.modalBackdrop) closeModal();
+        if (event.target !== els.modalBackdrop) return;
+        // 在 modal 内部按下、拖到遮罩上松手（划选文字、拖 resize 手柄）不算点了遮罩
+        if (isOutsideInteraction(event, els.modalBackdrop.querySelector(".modal"))) closeModal();
       });
       els.modalSearchInput.addEventListener("input", () => {
         state.modalVisibleChars = MODAL_CHUNK;
@@ -18092,34 +18872,42 @@ self.onmessage = (event) => {
         closeContextMenu();
       });
       document.addEventListener("pointerdown", handleDocumentPointerDown);
+      // 判据是 isOutsideInteraction：click 路径和 pointerdown 落点都在弹层之外才关闭，
+      // 这样在弹层里划选文字、拖到外面松手就不会误关。
       document.addEventListener("click", (event) => {
-        if (!eventPathContains(event, els.columnsPopover) && !eventPathContains(event, els.columnsButton)) {
+        if (isOutsideInteraction(event, els.columnsPopover, els.columnsButton)) {
           els.columnsPopover.classList.remove("open");
           els.columnsButton.setAttribute("aria-expanded", "false");
         }
-        if (
-          !eventPathContains(event, els.clipboardImportPopover) &&
-          !eventPathContains(event, els.clipboardImportButton) &&
-          !eventPathContains(event, els.emptyClipboardImportButton)
-        ) {
+        if (isOutsideInteraction(
+          event,
+          els.clipboardImportPopover,
+          els.clipboardImportButton,
+          els.emptyClipboardImportButton,
+        )) {
           closeClipboardImportPopover();
         }
-        if (!eventPathContains(event, els.addColumnPopover) && !eventPathContains(event, els.addColumnButton)) {
+        if (isOutsideInteraction(event, els.addColumnPopover, els.addColumnButton)) {
           closeAddColumnPopover();
         }
-        if (!eventPathContains(event, els.concatenateColumnPopover) && !eventPathContains(event, els.concatenateColumnButton)) {
+        if (isOutsideInteraction(event, els.concatenateColumnPopover, els.concatenateColumnButton)) {
           closeConcatenateColumnPopover();
         }
-        if (!eventPathContains(event, els.columnFilterPopover) && !eventPathHasSelector(event, ".header-filter-button")) {
+        if (
+          isOutsideInteraction(event, els.columnFilterPopover) &&
+          !eventPathHasSelector(event, ".header-filter-button") &&
+          !interactionOriginMatches(".header-filter-button")
+        ) {
           closeColumnFilterMenu();
         }
-        if (!eventPathContains(event, els.exportPopover) && !eventPathContains(event, els.exportMenuButton)) {
+        if (isOutsideInteraction(event, els.exportPopover, els.exportMenuButton)) {
           closeExportPopover();
         }
-        if (!eventPathContains(event, els.rowFilterPopover) && !eventPathContains(event, els.rowFilterButton)) {
+        if (isOutsideInteraction(event, els.rowFilterPopover, els.rowFilterButton)) {
           closeRowFilterPopover();
         }
-        if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
+        if (isOutsideInteraction(event, els.highlightMenu)) closeHighlightMenu();
+        if (isOutsideInteraction(event, els.contextMenu)) closeContextMenu();
       });
       document.addEventListener("pointermove", onResizeMove);
       document.addEventListener("pointerup", stopResize);
@@ -18146,6 +18934,7 @@ self.onmessage = (event) => {
           closeExportPopover();
           closeRowFilterPopover();
           closeContextMenu();
+          closeHighlightMenu();
           closeModal();
           els.columnsPopover.classList.remove("open");
           els.columnsButton.setAttribute("aria-expanded", "false");

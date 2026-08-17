@@ -425,13 +425,69 @@ test("popover outside-click handling survives rerendered click targets", () => {
   assert.match(html, /event\.composedPath\(\)/, "outside-click handling should read the original event path");
   assert.match(
     html,
-    /eventPathContains\(event,\s*els\.concatenateColumnPopover\)/,
-    "concatenate popover close check should use the event path",
+    /isOutsideInteraction\(event,\s*els\.concatenateColumnPopover,\s*els\.concatenateColumnButton\)/,
+    "concatenate popover close check should use the outside-interaction judgment",
   );
   assert.doesNotMatch(
     html,
     /!els\.concatenateColumnPopover\.contains\(event\.target\)\s*&&\s*event\.target !== els\.concatenateColumnButton/,
     "target-only contains checks close the popover after deleting a rerendered row",
+  );
+});
+
+// click 的 target 是 mousedown/mouseup 目标的最近共同祖先：在弹层里划选文字再拖到
+// 外面松手，只看 click 会把它误判成"点了外面"。落点判据必须覆盖全部弹层。
+test("popovers stay open when a drag starts inside them", () => {
+  assert.match(html, /function isOutsideInteraction\(/, "missing outside-interaction helper");
+  assert.match(html, /function interactionOriginMatches\(/, "missing pointerdown-origin selector helper");
+  assert.match(
+    html,
+    /state\.lastPointerDownTarget = event\.target instanceof Node \? event\.target : null/,
+    "document pointerdown should record the interaction origin",
+  );
+  assert.match(html, /lastPointerDownTarget:\s*null/, "missing pointerdown origin state");
+  for (const popover of [
+    "els.columnsPopover",
+    "els.clipboardImportPopover",
+    "els.addColumnPopover",
+    "els.concatenateColumnPopover",
+    "els.columnFilterPopover",
+    "els.exportPopover",
+    "els.rowFilterPopover",
+    "els.highlightMenu",
+    "els.contextMenu",
+  ]) {
+    assert.match(
+      html,
+      new RegExp(`isOutsideInteraction\\(\\s*event,\\s*${popover.replace(/\./g, "\\.")}`),
+      `${popover} should close only on a genuine outside interaction`,
+    );
+  }
+  assert.match(
+    html,
+    /!interactionOriginMatches\("\.header-filter-button"\)/,
+    "column filter menu should also honour the pointerdown origin selector",
+  );
+});
+
+// 色块面板比按钮宽、又挂在按钮下方，:hover 触发时斜向移动会穿过一块死区，
+// 面板在半路消失。改成点击开合后不能再出现 hover 触发规则。
+test("the highlight colour menu opens on click instead of hover", () => {
+  assert.match(html, /id="highlightPopover"/, "missing #highlightPopover");
+  assert.match(html, /\.highlight-menu\.open \.highlight-popover/, "highlight popover should be shown by an open class");
+  assert.doesNotMatch(html, /\.highlight-menu:hover \.highlight-popover/, "highlight popover should not be hover-triggered");
+  assert.doesNotMatch(html, /\.highlight-menu:focus-within \.highlight-popover/, "highlight popover should not be focus-triggered");
+  assert.match(html, /function toggleHighlightMenu\(/, "missing highlight menu toggle");
+  assert.match(html, /function closeHighlightMenu\(/, "missing highlight menu close");
+  assert.match(
+    html,
+    /highlightMenuButton\.addEventListener\("click",\s*toggleHighlightMenu\)/,
+    "highlight button should toggle the colour menu",
+  );
+  assert.match(
+    html,
+    /id="highlightMenuButton"[^>]*aria-expanded="false"/,
+    "highlight button should expose its expanded state",
   );
 });
 
@@ -812,13 +868,95 @@ test("filtered export can split output into multiple part files", () => {
   assert.match(html, /id="exportSplitCountInput"[^>]*type="number"[^>]*value="1"/, "split count input should default to one file");
   assert.match(html, /function getExportSplitCount\(/, "missing split count reader");
   assert.match(html, /function getFilteredExportRowGroups\(/, "missing filtered row grouping helper");
-  assert.match(html, /const rowsPerPart = Math\.ceil\(rowIndexes\.length \/ splitCount\)/, "split export should compute rows per part from visible filtered rows");
   assert.match(html, /`_part\$\{partIndex \+ 1\}`/, "split export should add part suffixes");
-  assert.match(html, /exportFilteredCsv\(rowGroups\[partIndex\],\s*suffix\)/, "CSV export should receive the current part rows");
-  assert.match(html, /exportFilteredXlsx\(rowGroups\[partIndex\],\s*suffix\)/, "XLSX export should receive the current part rows");
+  assert.match(html, /exportFilteredCsv\(rowGroups\[partIndex\],\s*suffix,\s*options\)/, "CSV export should receive the current part rows");
+  assert.match(html, /exportFilteredXlsx\(rowGroups\[partIndex\],\s*suffix,\s*options\)/, "XLSX export should receive the current part rows");
   assert.match(html, /当前筛选结果为空，未导出文件/, "empty filtered exports should tell the user nothing was exported");
   assert.match(html, /getFilteredExportMatrix\(rowIndexes = state\.viewIndices\)/, "XLSX matrix helper should accept a row subset");
   assert.match(html, /exportSplitCountInput\.disabled\s*=\s*!state\.rows\.length/, "split input should be enabled only after data is loaded");
+});
+
+// 拆分规划是纯函数（src/shared/export-split.js，由 tests/export-split.test.mjs 单测），
+// 这里只钉住它确实被内联进主线程、且导出管线走的是范围而不是旧的均分公式。
+test("export splitting is planned by row ranges instead of an inline even-split formula", () => {
+  assert.match(buildScript, /sharedExportSplit:\s*"src\/shared\/export-split\.js"/, "build should list the split planner source");
+  assert.match(
+    buildScript,
+    /const app = composeSource\([^)]*sharedExportSplit,\s*\.\.\.appSources\)/,
+    "the split planner belongs to the main thread script",
+  );
+  for (const workerBundle of ["csvWorkerSource", "queryWorker", "largeDataWorker", "excelWorker"]) {
+    const line = buildScript.split("\n").find((text) => text.includes(`const ${workerBundle} = composeSource(`));
+    assert.ok(line, `missing ${workerBundle} composition`);
+    assert.doesNotMatch(line, /sharedExportSplit/, `${workerBundle} does not need the export split planner`);
+  }
+  assert.doesNotMatch(
+    html,
+    /const rowsPerPart = Math\.ceil\(rowIndexes\.length \/ splitCount\)/,
+    "the even-split formula should live in the tested planner, not inline in the exporter",
+  );
+  assert.match(html, /function resolveExportSplitRanges\(/, "missing split range resolver");
+  assert.match(html, /function repairExportRanges\(/, "missing range repair helper");
+  assert.match(html, /function findExportRangeProblems\(/, "missing range validation helper");
+  assert.match(html, /\.slice\(range\.start - 1,\s*range\.end\)/, "row groups should be cut by 1-based view row numbers");
+  for (const id of [
+    "exportSplitModeSelect",
+    "exportSplitRowsInput",
+    "exportSplitSizeInput",
+    "exportSplitPanel",
+    "exportSplitRanges",
+    "exportSplitStatus",
+    "exportFillEvenButton",
+    "exportFillRowsButton",
+    "exportFillSizeButton",
+    "exportRepairRangesButton",
+    "exportAddRangeButton",
+    "exportSplitCutInput",
+    "exportSplitCutButton",
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `export split UI should expose #${id}`);
+  }
+  // 用范围输入表达"4000 拆成 500+3500"要改两个数字、中途一路报警告。
+  // 切点是这个功能最常见的用法，必须有直接入口，且相邻范围要联动。
+  assert.match(html, /function splitExportRangeAt\(/, "missing cut-at-row planner");
+  assert.match(html, /function moveExportRangeBoundary\(/, "missing boundary-drag planner");
+  // 相邻性要在拿到焦点时定一次；逐键重新推导会因为"清空输入框"的中间态而失效
+  assert.match(html, /function isSharedExportBoundary\(/, "missing shared-boundary test");
+  assert.match(html, /addEventListener\("focus",\s*\(\) => captureLink\("end"\)\)/, "boundary linking should be captured when editing starts");
+  assert.match(html, /\{ linked: linkedEdge \}/, "boundary moves should reuse the captured link state");
+  assert.match(html, /function cutExportRangeAtRow\(/, "missing cut-at-row action");
+  assert.match(
+    html,
+    /exportSplitCutButton\.addEventListener\("click",\s*cutExportRangeAtRow\)/,
+    "the cut button should split at the given row",
+  );
+  assert.doesNotMatch(
+    html,
+    /state\.exportCustomRanges\.push\(\{ start, end: totalRows \}\)/,
+    "adding a part should not append a row that overlaps the previous part",
+  );
+  assert.match(html, /exportCustomRanges:\s*\[\]/, "missing custom split range state");
+  assert.match(html, /state\.exportCustomRanges = \[\]/, "loading a dataset should drop the previous split ranges");
+});
+
+// 每一份都调 showSaveFilePicker 会连弹 N 次系统对话框；多份导出改成选一次目录。
+test("multi-part exports write into one chosen directory", () => {
+  assert.match(html, /function pickExportDirectory\(/, "missing export directory picker");
+  assert.match(html, /window\.showDirectoryPicker/, "multi-part export should use the directory picker when available");
+  assert.match(html, /function createDirectoryFileWritable\(/, "missing directory-scoped writable helper");
+  assert.match(html, /function saveTextFileToDirectory\(/, "missing directory text writer");
+  assert.match(html, /function saveBinaryFileToDirectory\(/, "missing directory binary writer");
+  assert.match(
+    html,
+    /rowGroups\.length > 1 \? await pickExportDirectory\(\)/,
+    "the directory prompt should only appear for genuine multi-part exports",
+  );
+  assert.match(html, /if \(picked\.cancelled\)/, "cancelling the directory prompt should abort the export");
+  assert.match(
+    html,
+    /mode:\s*"readwrite"/,
+    "directory access should request write permission up front",
+  );
 });
 
 test("column headers expose a dedicated drag path for reordering", () => {
@@ -920,9 +1058,14 @@ test("full cell modal can parse formatted content in a resizable split view", ()
   assert.match(html, /function startModalResize\(/, "missing modal resize drag start");
   assert.match(html, /function setModalSize\(/, "missing modal size clamp helper");
   assert.match(html, /state\.modalResize/, "modal resize should keep drag state");
-  assert.match(html, /modalSuppressBackdropClickUntil/, "modal resize should suppress the trailing backdrop click");
-  assert.match(html, /Date\.now\(\) \+ 250/, "modal resize suppression should be short-lived");
-  assert.match(html, /Date\.now\(\) < state\.modalSuppressBackdropClickUntil/, "backdrop click should ignore resize-generated clicks");
+  // 遮罩的关闭判据看 pointerdown 落点，拖 resize 手柄到遮罩上松手不再算点了遮罩，
+  // 因此不需要（也不应该再有）按时间抑制那次 click 的补丁。
+  assert.doesNotMatch(html, /modalSuppressBackdropClickUntil/, "backdrop clicks should not be suppressed by a timer");
+  assert.match(
+    html,
+    /if \(isOutsideInteraction\(event,\s*els\.modalBackdrop\.querySelector\("\.modal"\)\)\) closeModal\(\)/,
+    "backdrop click should close only when the interaction started outside the modal",
+  );
   assert.match(html, /modalResizeHandle\.addEventListener\("pointerdown",\s*startModalResize\)/, "modal resize handle should be draggable");
   assert.match(html, /modalFormatSelect\.addEventListener\("change",\s*renderModal\)/, "format changes should rerender the modal");
   assert.match(html, /els\.modalViewer\.style\.removeProperty\("--modal-source-width"\)/, "opening the modal should restore the default split");

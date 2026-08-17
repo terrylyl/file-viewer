@@ -11,6 +11,8 @@ const sources = {
   sharedIssues: "src/shared/issues.js",
   sharedCsvUtils: "src/shared/csv-utils.js",
   sharedExcelUtils: "src/shared/excel-utils.js",
+  // 只进主线程脚本：拆分规划是导出专用的，4 个 Worker 都不需要它
+  sharedExportSplit: "src/shared/export-split.js",
   app: [
     "src/app/state.js",
     "src/app/file-io.js",
@@ -59,6 +61,7 @@ const [
   sharedIssues,
   sharedCsvUtils,
   sharedExcelUtils,
+  sharedExportSplit,
   appSources,
   csvWorker,
   queryWorkerSource,
@@ -72,6 +75,7 @@ const [
   readSource(sources.sharedIssues),
   readSource(sources.sharedCsvUtils),
   readSource(sources.sharedExcelUtils),
+  readSource(sources.sharedExportSplit),
   Promise.all(sources.app.map(readSource)),
   readSource(sources.csvWorker),
   readSource(sources.queryWorker),
@@ -79,7 +83,7 @@ const [
   readSource(sources.excelWorker),
 ]);
 
-const app = composeSource(sharedColumnProfile, sharedFilters, sharedIssues, sharedCsvUtils, sharedExcelUtils, ...appSources);
+const app = composeSource(sharedColumnProfile, sharedFilters, sharedIssues, sharedCsvUtils, sharedExcelUtils, sharedExportSplit, ...appSources);
 const csvWorkerSource = composeSource(sharedIssues, sharedCsvUtils, csvWorker);
 const queryWorker = composeSource(sharedColumnProfile, sharedFilters, queryWorkerSource);
 const largeDataWorker = composeSource(sharedColumnProfile, sharedFilters, sharedCsvUtils, largeDataWorkerSource);

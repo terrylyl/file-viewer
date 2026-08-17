@@ -1419,8 +1419,9 @@ mark {
   grid-template-columns: repeat(3, 36px);
 }
 
-.highlight-menu:hover .highlight-popover,
-.highlight-menu:focus-within .highlight-popover {
+/* 由点击开合，不再用 :hover —— 面板比按钮宽且挂在下方，斜向移动会穿过一块
+   两个盒子都不覆盖的死区，hover 触发时面板会在半路消失。 */
+.highlight-menu.open .highlight-popover {
   display: grid;
 }
 
@@ -1803,6 +1804,86 @@ mark {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.export-split-panel {
+  display: grid;
+  gap: 8px;
+  margin: 0 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel-2);
+}
+
+.export-split-cut,
+.export-split-fill {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.export-split-cut {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.export-split-cut label,
+.export-split-cut span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 份数多起来时列表自己滚动，弹层高度不跟着长 */
+.export-split-ranges {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.export-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.export-range-label {
+  flex: 0 0 62px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.export-range-input {
+  flex: 0 0 82px;
+  min-width: 0;
+}
+
+.export-range-count {
+  flex: 1 1 auto;
+  font-size: 11px;
+}
+
+.export-range-remove {
+  flex: 0 0 auto;
+}
+
+.export-split-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.export-split-foot #exportSplitStatus {
+  text-align: right;
+}
+
+#exportSplitStatus.error {
+  color: var(--danger);
 }
 
 .export-popover .popover-actions {

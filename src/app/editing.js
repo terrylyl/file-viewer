@@ -924,6 +924,7 @@ function syncCellEditControls(hasSelection, isEditing) {
   els.openModalButton.disabled = !hasSelection || isEditing;
   els.editCellButton.disabled = !hasSelection || isEditing;
   els.highlightMenuButton.disabled = !hasSelection || isEditing;
+  if (els.highlightMenuButton.disabled) closeHighlightMenu();
   els.highlightYellowOption.disabled = !hasSelection || isEditing;
   els.highlightBlueOption.disabled = !hasSelection || isEditing;
   els.highlightPinkOption.disabled = !hasSelection || isEditing;
@@ -1099,7 +1100,24 @@ function setManualHighlight(rowIndex, columnIndex, color, options = {}) {
   return true;
 }
 
+// 这个菜单以前只靠 CSS `:hover` 显示。色块面板比"高亮"按钮宽、又挂在按钮下方，
+// 斜着往色块移动时会穿过一块"按钮右边、面板上边"的死区：两个盒子都不在 hover 里，
+// 面板立刻消失，鼠标移得越快越容易切到。改成和其它弹层一致的点击开合。
+function closeHighlightMenu() {
+  els.highlightMenu.classList.remove("open");
+  els.highlightMenuButton.setAttribute("aria-expanded", "false");
+}
+
+function toggleHighlightMenu() {
+  if (els.highlightMenuButton.disabled) return;
+  const open = !els.highlightMenu.classList.contains("open");
+  els.highlightMenu.classList.toggle("open", open);
+  els.highlightMenuButton.setAttribute("aria-expanded", String(open));
+  if (open) els.highlightYellowOption.focus();
+}
+
 function applySelectedHighlight(color) {
+  closeHighlightMenu();
   if (!state.selected) return false;
   const { rowIndex, columnIndex } = state.selected;
   const changed = setManualHighlight(rowIndex, columnIndex, color);
@@ -1319,7 +1337,6 @@ function openModalForCell(rowIndex, columnIndex) {
   state.modalVisibleStart = 0;
   els.modalSearchInput.value = els.detailSearchInput.value;
   els.modalFormatSelect.value = "auto";
-  state.modalSuppressBackdropClickUntil = 0;
   els.modalViewer.style.removeProperty("--modal-source-width");
   els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-width");
   els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-height");
@@ -1333,7 +1350,6 @@ function closeModal() {
   state.modalCell = null;
   state.modalSplitResize = null;
   state.modalResize = null;
-  state.modalSuppressBackdropClickUntil = 0;
 }
 
 function openContextMenu(event, rowIndex, columnIndex) {
@@ -1349,6 +1365,7 @@ function closeContextMenu() {
 }
 
 function handleDocumentPointerDown(event) {
+  state.lastPointerDownTarget = event.target instanceof Node ? event.target : null;
   if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
 }
 
@@ -1356,6 +1373,25 @@ function eventPathContains(event, element) {
   if (!element) return false;
   const path = typeof event.composedPath === "function" ? event.composedPath() : [];
   return path.length ? path.includes(element) : element.contains(event.target);
+}
+
+// 一次 click 的 target 是 mousedown 与 mouseup 目标的最近共同祖先。在弹层里按下、
+// 拖到弹层外面松手（划选文字、拖 resize 手柄都会这样），click 就落在弹层外面，
+// 只看 click 会把它当成"点了外面"而把弹层关掉——拖得越快越容易越界。
+// 因此要求 click 路径和 pointerdown 的落点**都**在给定元素之外，才算外部交互。
+function isOutsideInteraction(event, ...elements) {
+  const targets = elements.filter(Boolean);
+  if (targets.some((element) => eventPathContains(event, element))) return false;
+  const origin = state.lastPointerDownTarget;
+  if (!(origin instanceof Node) || !origin.isConnected) return true;
+  return !targets.some((element) => element === origin || element.contains(origin));
+}
+
+// 与 isOutsideInteraction 配套：按选择器判断时，pointerdown 的落点也要一起看。
+function interactionOriginMatches(selector) {
+  const origin = state.lastPointerDownTarget;
+  if (!(origin instanceof Element) || !origin.isConnected) return false;
+  return Boolean(origin.closest(selector));
 }
 
 function eventPathHasSelector(event, selector) {

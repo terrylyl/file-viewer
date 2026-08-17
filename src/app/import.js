@@ -125,7 +125,13 @@ function setDataset(result) {
   els.rowFilterButton.disabled = !state.rows.length;
   els.clearAllFiltersButton.disabled = !state.headers.length;
   els.exportFormatSelect.disabled = !state.rows.length;
+  els.exportSplitModeSelect.disabled = !state.rows.length;
   els.exportSplitCountInput.disabled = !state.rows.length;
+  els.exportSplitRowsInput.disabled = !state.rows.length;
+  els.exportSplitSizeInput.disabled = !state.rows.length;
+  // 换了数据集，上一个文件的拆分范围不能留下来继续用
+  els.exportSplitModeSelect.value = "none";
+  state.exportCustomRanges = [];
   els.exportCsvButton.disabled = !state.rows.length;
   els.exportMenuButton.disabled = !state.rows.length;
   updateClipboardImportButton();

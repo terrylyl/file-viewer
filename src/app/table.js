@@ -1125,7 +1125,6 @@ function stopResize(event) {
   } else if (state.pendingResizePoint) {
     applyPendingResize();
   }
-  const hadModalResize = Boolean(state.modalSplitResize || state.modalResize);
   const hadDetailResize = Boolean(state.detailResize);
   if (activeResize.handle?.hasPointerCapture?.(activeResize.pointerId)) {
     activeResize.handle.releasePointerCapture(activeResize.pointerId);
@@ -1135,7 +1134,8 @@ function stopResize(event) {
   state.modalResize = null;
   state.detailResize = null;
   state.pendingResizePoint = null;
-  if (hadModalResize) state.modalSuppressBackdropClickUntil = Date.now() + 250;
+  // resize 手柄在 modal 内部，遮罩的关闭判据认 pointerdown 落点，
+  // 拖到遮罩上松手不会再被当成"点了遮罩"，不需要额外抑制这次 click。
   if (hadDetailResize) setDetailPanelWidth(getConfiguredDetailPanelWidth(), { persist: true });
   document.body.classList.remove("detail-resizing");
   document.body.style.cursor = "";

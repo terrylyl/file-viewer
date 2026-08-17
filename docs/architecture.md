@@ -37,7 +37,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/import.js`: dataset setup and CSV, JSONL, and Excel import orchestration.
 - `src/app/export.js`: row-window controls and filtered CSV/XLSX export orchestration.
 - `src/app/main.js`: remaining workspace commands, event wiring, and application startup.
-- `src/shared/*.js`: pure helpers reused by the main thread and Worker sources.
+- `src/shared/*.js`: pure helpers reused by the main thread and Worker sources. `export-split.js` is the exception that only reaches the main thread — the build composes each target from the shared modules it actually needs, and no Worker plans export ranges.
 - `src/workers/*.js`: CSV/JSONL parsing, query/filtering/sorting, original-file offset-indexed large-text data, and Excel parsing Worker logic.
 - `vendor/xlsx.full.min.js`: reviewed, pinned SheetJS build input; it is integrity-checked before being inlined into the generated Excel Worker.
 - `src/styles.css`: application styling.
@@ -467,7 +467,8 @@ src/
    ├─ column-profile.js
    ├─ filters.js
    ├─ issues.js
-   └─ excel-utils.js
+   ├─ excel-utils.js
+   └─ export-split.js
 ```
 
 These files are ordered build fragments, not browser ES modules. `scripts/build-single-html.mjs` loads them in the order shown and inlines them into one shared script scope in `index.html`. Keep declarations in the owning fragment, avoid introducing top-level side effects before `main.js`, and update the build-order contract test whenever a fragment is added or moved.

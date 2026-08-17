@@ -185,7 +185,7 @@
                 <button id="undoLastActionButton" disabled>撤回上一步</button>
                 <button id="redoLastActionButton" disabled>恢复撤回</button>
                 <div class="highlight-menu" id="highlightMenu">
-                  <button id="highlightMenuButton" disabled>高亮</button>
+                  <button id="highlightMenuButton" aria-haspopup="true" aria-expanded="false" disabled>高亮</button>
                   <div class="highlight-popover" id="highlightPopover">
                     <button class="highlight-button yellow" id="highlightYellowOption" aria-label="黄色高亮" title="黄色高亮" disabled></button>
                     <button class="highlight-button blue" id="highlightBlueOption" aria-label="蓝色高亮" title="蓝色高亮" disabled></button>
@@ -364,10 +364,50 @@
           </select>
         </label>
         <label>
+          拆分方式
+          <select id="exportSplitModeSelect" disabled>
+            <option value="none" selected>不拆分</option>
+            <option value="count">按份数均分</option>
+            <option value="rows">按每份行数</option>
+            <option value="size">按目标文件大小</option>
+            <option value="custom">自定义范围</option>
+          </select>
+        </label>
+        <label id="exportSplitCountLabel" hidden>
           拆分文件数
           <input class="export-split-input" id="exportSplitCountInput" type="number" min="1" step="1" value="1" disabled />
         </label>
+        <label id="exportSplitRowsLabel" hidden>
+          每份行数
+          <input class="export-split-input" id="exportSplitRowsInput" type="number" min="1" step="1" value="100000" disabled />
+        </label>
+        <label id="exportSplitSizeLabel" hidden>
+          每份大小 (MB)
+          <input class="export-split-input" id="exportSplitSizeInput" type="number" min="1" step="1" value="10" disabled />
+        </label>
       </div>
+
+      <div class="export-split-panel" id="exportSplitPanel" hidden>
+        <div class="export-split-cut" id="exportSplitCut" hidden>
+          <label for="exportSplitCutInput">在第</label>
+          <input class="export-split-input" id="exportSplitCutInput" type="number" min="1" step="1" placeholder="500" />
+          <span>行后</span>
+          <button class="ghost" id="exportSplitCutButton">切分</button>
+        </div>
+        <div class="export-split-fill" id="exportSplitFill" hidden>
+          <span class="muted">重新填充：</span>
+          <button class="ghost" id="exportFillEvenButton">均分 N 份</button>
+          <button class="ghost" id="exportFillRowsButton">每份 N 行</button>
+          <button class="ghost" id="exportFillSizeButton">按目标大小</button>
+          <button class="ghost" id="exportRepairRangesButton">检查并修正</button>
+        </div>
+        <div class="export-split-ranges" id="exportSplitRanges" role="group" aria-label="拆分行范围"></div>
+        <div class="export-split-foot" id="exportSplitFoot">
+          <button class="ghost" id="exportAddRangeButton" hidden>再切一份</button>
+          <span id="exportSplitStatus"></span>
+        </div>
+      </div>
+
       <div class="export-preview" id="exportFilenamePreview"></div>
       <div class="popover-actions">
         <button class="primary" id="exportCsvButton" disabled>导出筛选结果</button>
