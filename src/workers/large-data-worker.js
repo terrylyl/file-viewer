@@ -24,8 +24,13 @@ const INDEX_REPAIR_MAX_LOOKBACK = 8;
 // 结果并如实报「列数不一致」——这正是文档里写明的兜底口径。
 const INDEX_REPAIR_MAX_RECORDS = 4096;
 const CELL_FLAG_QUOTED = 1;
+const JSON_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+// 被跳过的非对象元素只留前几十条样本；总数另计，不受这个上限影响。
+const JSON_SKIPPED_ELEMENT_SAMPLE_LIMIT = 50;
 
 const BYTE_QUOTE = 0x22;
+const BYTE_COLON = 0x3a;
+const BYTE_COMMA = 0x2c;
 const BYTE_EQUALS = 0x3d;
 const BYTE_OPEN_PAREN = 0x28;
 const BYTE_CLOSE_PAREN = 0x29;
@@ -1349,14 +1354,280 @@ async function scanJsonlLineOffsets(file, reportProgress) {
   return { starts, ends };
 }
 
+function isJsonWhitespaceByte(byte) {
+  return byte === 0x20 || byte === 0x09 || byte === BYTE_LINE_FEED || byte === BYTE_CARRIAGE_RETURN;
+}
+
+function isJsonHexByte(byte) {
+  return (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x46) || (byte >= 0x61 && byte <= 0x66);
+}
+
+function formatJsonPathKey(key) {
+  return /^[A-Za-z_$][\w$]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
+}
+
+function describeSkippedJsonElement(valueType) {
+  if (valueType === "null") return "null";
+  if (valueType === "array") return "数组";
+  return "非对象值";
+}
+
+// 数组里混进 null 或标量在真实导出里很常见，为它让整份文件打不开代价太大：
+// 记下来跳过即可。「一条对象都读不出来」才说明这压根不是记录数组，那个判断
+// 留在候选筛选里做（starts 为空但元素不为空的候选不可用）。
+function recordSkippedJsonElement(candidate, valueType) {
+  candidate.skipped += 1;
+  if (candidate.skippedSamples.length >= JSON_SKIPPED_ELEMENT_SAMPLE_LIMIT) return;
+  candidate.skippedSamples.push({ ordinal: candidate.elementCount, type: valueType });
+}
+
+// 只负责验证 JSON 结构并找出对象数组的元素边界；列名仍由后续逐条 JSON.parse
+// 收集，避免在字节扫描器里复制一套属性名转义和 Object.keys 排序语义。
+async function scanJsonObjectArrayOffsets(file, reportProgress) {
+  const prefix = new Uint8Array(await file.slice(0, Math.min(3, file.size)).arrayBuffer());
+  const bomLength = prefix.length >= 3 && prefix[0] === 0xef && prefix[1] === 0xbb && prefix[2] === 0xbf ? 3 : 0;
+  const reader = file.stream().getReader();
+  const stack = [];
+  const candidates = [];
+  const keyDecoder = new TextDecoder("utf-8", { fatal: true });
+  let rootState = "value";
+  let processedBytes = 0;
+  let inString = false;
+  let stringEscaped = false;
+  let unicodeDigitsRemaining = 0;
+  let captureString = false;
+  let stringBytes = [];
+  let primitiveBytes = [];
+
+  const fail = (offset, message) => {
+    throw new Error(`JSON 结构错误（字节 ${(offset + 1).toLocaleString()}）：${message}`);
+  };
+
+  const currentContext = () => stack[stack.length - 1] || null;
+  const expectsValue = (context) => {
+    if (!context) return rootState === "value";
+    if (context.type === "object") return context.state === "value";
+    return context.state === "valueOrEnd" || context.state === "value";
+  };
+
+  const beginValue = (valueType, offset) => {
+    const parent = currentContext();
+    let path = "$";
+    let pathEligible = true;
+    let recordCandidate = null;
+    if (!parent) {
+      if (rootState !== "value") fail(offset, "根节点后存在多余内容");
+      rootState = "end";
+    } else if (parent.type === "object") {
+      if (parent.state !== "value") fail(offset, "对象属性缺少冒号或分隔符");
+      pathEligible = parent.pathEligible;
+      // path 只有 pathEligible 为真时才会被读到。记录数组内部的每个属性值都算一遍
+      // 正则加字符串拼接，在 500 MiB 文件上是几千万次纯浪费（实测占扫描耗时约 25%）。
+      if (pathEligible) path = `${parent.path}${formatJsonPathKey(parent.currentKey)}`;
+      parent.currentKey = "";
+      parent.state = "commaOrEnd";
+    } else {
+      if (parent.state !== "valueOrEnd" && parent.state !== "value") fail(offset, "数组元素之间缺少逗号");
+      pathEligible = false;
+      if (parent.pathEligible) path = `${parent.path}[]`;
+      parent.state = "commaOrEnd";
+      if (parent.candidate) {
+        parent.candidate.elementCount += 1;
+        if (valueType === "object") recordCandidate = parent.candidate;
+        else recordSkippedJsonElement(parent.candidate, valueType);
+      }
+    }
+    return { path, pathEligible, recordCandidate };
+  };
+
+  const decodeCapturedKey = (offset) => {
+    try {
+      return JSON.parse(keyDecoder.decode(Uint8Array.from(stringBytes)));
+    } catch (error) {
+      fail(offset, `属性名无法按 UTF-8 JSON 解码：${error.message}`);
+    }
+  };
+
+  const finishString = (offset) => {
+    const context = currentContext();
+    if (context?.type === "object" && (context.state === "keyOrEnd" || context.state === "key")) {
+      context.currentKey = captureString ? decodeCapturedKey(offset) : "";
+      context.state = "colon";
+      return;
+    }
+    if (!expectsValue(context)) fail(offset, "字符串前缺少逗号或属性名");
+    beginValue("scalar", offset);
+  };
+
+  const finishPrimitive = (offset) => {
+    const value = String.fromCharCode(...primitiveBytes);
+    primitiveBytes = [];
+    if (!/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/.test(value)) {
+      fail(offset, `无效的 JSON 值 ${JSON.stringify(value.slice(0, 32))}`);
+    }
+    // null 单独标出来：被跳过的元素里它最常见，提示写清楚比笼统说"非对象值"有用。
+    beginValue(value === "null" ? "null" : "scalar", offset);
+  };
+
+  const processByte = (byte, offset) => {
+    if (offset < bomLength) return;
+    if (inString) {
+      if (captureString) stringBytes.push(byte);
+      if (unicodeDigitsRemaining) {
+        if (!isJsonHexByte(byte)) fail(offset, "Unicode 转义必须包含 4 个十六进制字符");
+        unicodeDigitsRemaining -= 1;
+        return;
+      }
+      if (stringEscaped) {
+        stringEscaped = false;
+        if (byte === 0x75) unicodeDigitsRemaining = 4;
+        else if (![0x22, 0x5c, 0x2f, 0x62, 0x66, 0x6e, 0x72, 0x74].includes(byte)) fail(offset, "字符串包含无效转义");
+        return;
+      }
+      if (byte === BYTE_BACKSLASH) {
+        stringEscaped = true;
+        return;
+      }
+      if (byte === BYTE_QUOTE) {
+        inString = false;
+        finishString(offset);
+        return;
+      }
+      if (byte < 0x20) fail(offset, "字符串包含未转义的控制字符");
+      return;
+    }
+
+    if (primitiveBytes.length) {
+      if (isJsonWhitespaceByte(byte) || [BYTE_COMMA, BYTE_CLOSE_BRACE, BYTE_CLOSE_BRACKET].includes(byte)) {
+        finishPrimitive(offset);
+        processByte(byte, offset);
+      } else {
+        if (byte > 0x7f || primitiveBytes.length >= 64) fail(offset, "无效的 JSON 基础值");
+        primitiveBytes.push(byte);
+      }
+      return;
+    }
+
+    if (isJsonWhitespaceByte(byte)) return;
+    const context = currentContext();
+    if (byte === BYTE_QUOTE) {
+      const isKey = context?.type === "object" && (context.state === "keyOrEnd" || context.state === "key");
+      if (!isKey && !expectsValue(context)) fail(offset, "字符串前缺少逗号");
+      inString = true;
+      stringEscaped = false;
+      unicodeDigitsRemaining = 0;
+      captureString = Boolean(isKey && context.pathEligible);
+      stringBytes = captureString ? [BYTE_QUOTE] : [];
+      return;
+    }
+    if (byte === BYTE_OPEN_BRACE) {
+      const value = beginValue("object", offset);
+      if (value.recordCandidate) value.recordCandidate.starts.push(offset);
+      stack.push({
+        type: "object",
+        state: "keyOrEnd",
+        path: value.path,
+        pathEligible: value.pathEligible,
+        currentKey: "",
+        recordCandidate: value.recordCandidate,
+      });
+      return;
+    }
+    if (byte === BYTE_OPEN_BRACKET) {
+      const value = beginValue("array", offset);
+      const candidate = value.pathEligible
+        ? { path: value.path, starts: createGrowableU32(), ends: createGrowableU32(), elementCount: 0, skipped: 0, skippedSamples: [] }
+        : null;
+      if (candidate) candidates.push(candidate);
+      stack.push({ type: "array", state: "valueOrEnd", path: value.path, pathEligible: false, candidate });
+      return;
+    }
+    if (byte === BYTE_CLOSE_BRACE) {
+      if (!context || context.type !== "object") fail(offset, "多余的右花括号");
+      if (context.state !== "keyOrEnd" && context.state !== "commaOrEnd") fail(offset, "对象在属性尚未完成时结束");
+      stack.pop();
+      if (context.recordCandidate) context.recordCandidate.ends.push(offset + 1);
+      return;
+    }
+    if (byte === BYTE_CLOSE_BRACKET) {
+      if (!context || context.type !== "array") fail(offset, "多余的右方括号");
+      if (context.state !== "valueOrEnd" && context.state !== "commaOrEnd") fail(offset, "数组在元素尚未完成时结束");
+      stack.pop();
+      return;
+    }
+    if (byte === BYTE_COLON) {
+      if (!context || context.type !== "object" || context.state !== "colon") fail(offset, "多余的冒号");
+      context.state = "value";
+      return;
+    }
+    if (byte === BYTE_COMMA) {
+      if (!context || context.state !== "commaOrEnd") fail(offset, "多余的逗号");
+      context.state = context.type === "object" ? "key" : "value";
+      return;
+    }
+    if ((byte >= 0x30 && byte <= 0x39) || byte === 0x2d || byte === 0x74 || byte === 0x66 || byte === 0x6e) {
+      if (!expectsValue(context)) fail(offset, "JSON 值前缺少逗号");
+      primitiveBytes = [byte];
+      return;
+    }
+    fail(offset, `无法识别的字符 0x${byte.toString(16).padStart(2, "0")}`);
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    for (let index = 0; index < value.length; index += 1) processByte(value[index], processedBytes + index);
+    processedBytes += value.byteLength;
+    reportProgress(processedBytes);
+  }
+  if (primitiveBytes.length) finishPrimitive(file.size);
+  if (inString) fail(file.size, "字符串未闭合");
+  if (stack.length) fail(file.size, "对象或数组未闭合");
+  if (rootState !== "end") fail(file.size, "文件中没有 JSON 根节点");
+
+  // 有元素却一条对象都没有的数组（`["a","b"]`、`[[1,2]]`）不是记录数组；
+  // 空数组仍然保留为兜底候选，口径与之前一致。
+  const usableCandidates = candidates.filter((candidate) =>
+    candidate.starts.length === candidate.ends.length
+    && (candidate.starts.length > 0 || candidate.elementCount === 0));
+  if (!usableCandidates.length) throw new Error("当前仅支持 JSON 根对象数组，或根对象下唯一的对象数组");
+  const nonEmptyCandidates = usableCandidates.filter((candidate) => candidate.starts.length);
+  let selectableCandidates = nonEmptyCandidates.length ? nonEmptyCandidates : usableCandidates;
+  // 混进非对象元素的数组更像是被顺带扫到的；只要还有全是对象的候选就不算歧义。
+  if (selectableCandidates.length > 1) {
+    const cleanCandidates = selectableCandidates.filter((candidate) => !candidate.skipped);
+    if (cleanCandidates.length) selectableCandidates = cleanCandidates;
+  }
+  if (selectableCandidates.length > 1) {
+    throw new Error(`检测到多个对象数组（${selectableCandidates.map((candidate) => candidate.path).join("、")}），轻量版暂不自动选择`);
+  }
+  const selected = selectableCandidates[0];
+  reportProgress(file.size, true, `已定位记录数组 ${selected.path}`);
+  return {
+    starts: selected.starts.toTyped(),
+    ends: selected.ends.toTyped(),
+    path: selected.path,
+    skipped: selected.skipped,
+    skippedSamples: selected.skippedSamples,
+  };
+}
+
 function stringifyJsonlValue(value) {
   if (value == null) return "";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
   try { return JSON.stringify(value); } catch (error) { return String(value); }
 }
 
+function isIndexedJsonObjectData() {
+  return dataKind === "JSONL" || dataKind === "JSON";
+}
+
 async function readJsonlObject(rowIndex) {
-  const text = await decodeFileRange(jsonlRowStarts[rowIndex], jsonlRowEnds[rowIndex]);
+  const start = jsonlRowStarts[rowIndex];
+  const end = jsonlRowEnds[rowIndex];
+  const text = dataKind === "JSON"
+    ? JSON_UTF8_DECODER.decode(new Uint8Array(await sourceFile.slice(start, end).arrayBuffer()))
+    : await decodeFileRange(start, end);
   const value = JSON.parse(text);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`第 ${rowIndex + 1} 行不是 JSON object`);
   return value;
@@ -1365,7 +1636,8 @@ async function readJsonlObject(rowIndex) {
 function parseJsonlObjectFromBuffer(rowIndex, bytes, bufferStart) {
   const start = jsonlRowStarts[rowIndex] - bufferStart;
   const end = jsonlRowEnds[rowIndex] - bufferStart;
-  const value = JSON.parse(sourceDecoder.decode(bytes.subarray(start, end)));
+  const decoder = dataKind === "JSON" ? JSON_UTF8_DECODER : sourceDecoder;
+  const value = JSON.parse(decoder.decode(bytes.subarray(start, end)));
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`第 ${rowIndex + 1} 行不是 JSON object`);
   return value;
 }
@@ -1391,23 +1663,10 @@ function buildJsonlReadBatches() {
   return buildSequentialBatches();
 }
 
-async function loadIndexedJsonl(file, options) {
-  const sample = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
-  const encoding = chooseEncoding(sample, options.encoding);
-  setSourceEncoding(encoding.label, encoding.name);
-  delimiter = "JSON Lines";
-  dataKind = "JSONL";
-  rowCount = 0;
-  const issues = createIssues();
-  const reportProgress = createProgressReporter(file, "JSONL", 0.42);
-  const offsets = await scanJsonlLineOffsets(file, reportProgress);
-  jsonlRowStarts = Uint32Array.from(offsets.starts);
-  jsonlRowEnds = Uint32Array.from(offsets.ends);
-  rowCount = jsonlRowStarts.length;
+async function collectIndexedJsonHeaders(progressStart, progressLabel) {
   const keyIndexes = new Map();
   rawHeaders = [];
   let lastRowProgressAt = 0;
-  // 列名必须扫全表才能确定，但只保留 key 集合，不缓存每行的值。
   for (const batch of buildJsonlReadBatches()) {
     const bytes = new Uint8Array(await sourceFile.slice(batch.start, batch.end).arrayBuffer());
     for (const rowIndex of batch.rows) {
@@ -1415,7 +1674,8 @@ async function loadIndexedJsonl(file, options) {
       try {
         value = parseJsonlObjectFromBuffer(rowIndex, bytes, batch.start);
       } catch (error) {
-        throw new Error(`第 ${rowIndex + 1} 行 JSON 解析失败：${error.message}`);
+        const position = dataKind === "JSON" ? `第 ${rowIndex + 1} 项` : `第 ${rowIndex + 1} 行`;
+        throw new Error(`${position} JSON 解析失败：${error.message}`);
       }
       for (const key of Object.keys(value)) {
         if (!keyIndexes.has(key)) {
@@ -1430,15 +1690,60 @@ async function loadIndexedJsonl(file, options) {
       const scanned = batch.rows[batch.rows.length - 1] + 1;
       self.postMessage({
         type: "progress",
-        progress: 0.42 + scanned / Math.max(1, rowCount) * 0.52,
-        stage: `建立 JSONL 列索引 · ${scanned.toLocaleString()} / ${rowCount.toLocaleString()} 行`,
+        progress: progressStart + scanned / Math.max(1, rowCount) * (0.94 - progressStart),
+        stage: `${progressLabel} · ${scanned.toLocaleString()} / ${rowCount.toLocaleString()} 行`,
       });
     }
   }
   sourceColumnCount = rawHeaders.length;
   headers = normalizeHeaders(rawHeaders, sourceColumnCount);
+}
+
+async function loadIndexedJsonl(file, options) {
+  const sample = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
+  const encoding = chooseEncoding(sample, options.encoding);
+  setSourceEncoding(encoding.label, encoding.name);
+  delimiter = "JSON Lines";
+  dataKind = "JSONL";
+  rowCount = 0;
+  const issues = createIssues();
+  const reportProgress = createProgressReporter(file, "JSONL", 0.42);
+  const offsets = await scanJsonlLineOffsets(file, reportProgress);
+  jsonlRowStarts = Uint32Array.from(offsets.starts);
+  jsonlRowEnds = Uint32Array.from(offsets.ends);
+  rowCount = jsonlRowStarts.length;
+  // 列名必须扫全表才能确定，但只保留 key 集合，不缓存每行的值。
+  await collectIndexedJsonHeaders(0.42, "建立 JSONL 列索引");
   self.postMessage({ type: "progress", progress: 0.94, stage: `索引完成 JSONL · ${rowCount.toLocaleString()} 行` });
   return { issues };
+}
+
+async function loadIndexedJson(file) {
+  setSourceEncoding("utf-8", "UTF-8");
+  dataKind = "JSON";
+  rowCount = 0;
+  const issues = createIssues();
+  const reportProgress = createProgressReporter(file, "JSON", 0.48);
+  const indexed = await scanJsonObjectArrayOffsets(file, reportProgress);
+  jsonlRowStarts = indexed.starts;
+  jsonlRowEnds = indexed.ends;
+  rowCount = jsonlRowStarts.length;
+  delimiter = indexed.path;
+  // rowNumber 留 -1：被跳过的元素没有对应的表格行，填源序号会被编辑后的
+  // issue 重算按行号误伤。位置写在 detail 里。
+  for (const sample of indexed.skippedSamples) {
+    addIssue(issues, "inconsistentRows", buildIssue(
+      "非对象元素已跳过",
+      -1,
+      -1,
+      "",
+      `源数组第 ${sample.ordinal.toLocaleString()} 项是${describeSkippedJsonElement(sample.type)}，不能作为一行`,
+      "",
+    ));
+  }
+  await collectIndexedJsonHeaders(0.48, "建立 JSON 列索引");
+  self.postMessage({ type: "progress", progress: 0.94, stage: `索引完成 JSON · ${rowCount.toLocaleString()} 行` });
+  return { issues, skippedElements: indexed.skipped };
 }
 
 function getCsvRowByteRange(rowIndex) {
@@ -1449,7 +1754,7 @@ function getCsvRowByteRange(rowIndex) {
 }
 
 function getIndexedRowByteRange(rowIndex) {
-  if (dataKind === "JSONL") return { start: jsonlRowStarts[rowIndex], end: jsonlRowEnds[rowIndex] };
+  if (isIndexedJsonObjectData()) return { start: jsonlRowStarts[rowIndex], end: jsonlRowEnds[rowIndex] };
   return getCsvRowByteRange(rowIndex);
 }
 
@@ -1525,7 +1830,7 @@ async function readIndexedRows(indices, batches = null) {
     const bytes = new Uint8Array(await sourceFile.slice(batch.start, batch.end).arrayBuffer());
     for (const rowIndex of batch.rows) {
       let sourceRow;
-      if (dataKind === "JSONL") {
+      if (isIndexedJsonObjectData()) {
         const value = parseJsonlObjectFromBuffer(rowIndex, bytes, batch.start);
         sourceRow = rawHeaders.map((key) => stringifyJsonlValue(value[key]));
       } else {
@@ -1577,7 +1882,7 @@ async function readSourcePreviewRows(indices) {
   for (const batch of buildReadBatches(inlineRows)) {
     const bytes = new Uint8Array(await sourceFile.slice(batch.start, batch.end).arrayBuffer());
     for (const rowIndex of batch.rows) {
-      if (dataKind === "JSONL") {
+      if (isIndexedJsonObjectData()) {
         const value = parseJsonlObjectFromBuffer(rowIndex, bytes, batch.start);
         previews.set(rowIndex, rawHeaders.map((key) => stringifyJsonlValue(value[key])));
       } else {
@@ -1588,7 +1893,7 @@ async function readSourcePreviewRows(indices) {
 
   const cellPreviewReads = [];
   for (const rowIndex of hugeRows) {
-    if (dataKind === "JSONL") {
+    if (isIndexedJsonObjectData()) {
       const value = await readJsonlObject(rowIndex);
       previews.set(rowIndex, rawHeaders.map((key) => stringifyJsonlValue(value[key])));
       continue;
@@ -1655,7 +1960,7 @@ async function getRowPreviews(indices) {
 
 // 返回字节长度：主线程只拿它估算缓存占用，不用于展示。
 function getCellByteLengthForRow(rowIndex, columnIndex) {
-  if (dataKind === "JSONL") return 0;
+  if (isIndexedJsonObjectData()) return 0;
   const startCell = rowCellOffsets[rowIndex];
   const endCell = rowCellOffsets[rowIndex + 1];
   const cellIndex = startCell + columnIndex;
@@ -1855,13 +2160,16 @@ async function handleMessage(event) {
       duplicateValueCache = new Map();
       const parsed = message.fileKind === "JSONL"
         ? await loadIndexedJsonl(sourceFile, message)
-        : await loadIndexedCsv(sourceFile, message);
+        : message.fileKind === "JSON"
+          ? await loadIndexedJson(sourceFile, message)
+          : await loadIndexedCsv(sourceFile, message);
       self.postMessage({ type: "loaded", result: {
         headers,
         issues: parsed.issues,
         rowCount,
         indexed: true,
-        file: { name: sourceFile.name, size: sourceFile.size, lastModified: sourceFile.lastModified, encoding: sourceEncodingName, delimiter, parseMs: Date.now() - startedAt, kind: dataKind },
+        // skippedElements 跟着 file 走，才能被 setDataset 存进 state.file 常驻显示。
+        file: { name: sourceFile.name, size: sourceFile.size, lastModified: sourceFile.lastModified, encoding: sourceEncodingName, delimiter, parseMs: Date.now() - startedAt, kind: dataKind, skippedElements: parsed.skippedElements || 0 },
       } });
       return;
     }

@@ -34,7 +34,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/table.js`: cell rendering, selection, virtualized grid rendering, and resize interactions.
 - `src/app/editing.js`: clipboard import/paste, rich cell previews, editing, history, detail UI, and dialogs.
 - `src/app/columns.js`: column filter popovers, column overview, derived/concatenated columns, rename, and deletion.
-- `src/app/import.js`: dataset setup and CSV, JSONL, and Excel import orchestration.
+- `src/app/import.js`: dataset setup and CSV, JSON, JSONL, and Excel import orchestration.
 - `src/app/export.js`: row-window controls and filtered CSV/XLSX export orchestration.
 - `src/app/main.js`: remaining workspace commands, event wiring, and application startup.
 - `src/shared/*.js`: pure helpers reused by the main thread and Worker sources. `export-split.js` is the exception that only reaches the main thread — the build composes each target from the shared modules it actually needs, and no Worker plans export ranges.
@@ -111,7 +111,7 @@ File selected or dropped
 → setDataset(result)
 ```
 
-For CSV/TSV/TXT/JSONL files at or above 24 MiB, `parseLargeTextFile(...)` takes a separate path:
+For CSV/TSV/TXT/JSONL files at or above 24 MiB, `parseLargeTextFile(...)` takes a separate path. JSON always uses this indexed path so formatted object arrays are never materialized as one large string:
 
 ```text
 File.stream() → large-data Worker → byte offset index + bounded previews
@@ -121,7 +121,7 @@ File.stream() → large-data Worker → byte offset index + bounded previews
                                            main-thread byte-bounded caches
 ```
 
-The original browser `File` remains the canonical byte source for the page lifetime; the application does not duplicate it into OPFS. The Worker keeps only compact cell/line byte offsets in growable typed arrays — previews are decoded from the file on demand, because a resident preview string per cell made Worker memory scale with cell count (roughly 119 bytes per cell, which put the advertised 500 MiB cap out of reach for narrow, many-row files). Retained index memory is now about 18 bytes per cell. `state.rows` remains a length-compatible facade for UI compatibility, while `getDisplayRow(...)`, `requestLargeCell(...)`, and `requestLargeRows(...)` keep full text out of the main thread until an explicit operation needs it. The current product cap is 500 MiB and the supported target is current desktop Chrome/Edge. Refresh recovery is intentionally not provided because the original `File` reference is page-lifetime state.
+The original browser `File` remains the canonical byte source for the page lifetime; the application does not duplicate it into OPFS. The Worker keeps only compact cell/line byte offsets in growable typed arrays — previews are decoded from the file on demand, because a resident preview string per cell made Worker memory scale with cell count (roughly 119 bytes per cell, which put the advertised 500 MiB cap out of reach for narrow, many-row files). Retained index memory is now about 18 bytes per cell. `state.rows` remains a length-compatible facade for UI compatibility, while `getDisplayRow(...)`, `requestLargeCell(...)`, and `requestLargeRows(...)` keep full text out of the main thread until an explicit operation needs it. The current product cap is 500 MiB for CSV-family files, whose index scales with cell count; JSON and JSONL keep one offset pair per record instead of per cell, so they are capped at 1 GiB. The supported target is current desktop Chrome/Edge. Refresh recovery is intentionally not provided because the original `File` reference is page-lifetime state.
 
 The Excel Worker contains the verified SheetJS source before its own handler code. It never imports runtime code or falls back to the main thread. Oversized or unsafe XLSX failures may offer the XLSX-to-CSV conversion path.
 

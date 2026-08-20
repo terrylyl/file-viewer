@@ -10,8 +10,8 @@ const releaseScript = readFileSync(new URL("../scripts/create-release.mjs", impo
 const ciWorkflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 const sbom = JSON.parse(readFileSync(new URL("../sbom.cdx.json", import.meta.url), "utf8"));
 
-test("app package version is 2.4.0", () => {
-  assert.equal(packageJson.version, "2.4.0");
+test("app package version is 2.4.2", () => {
+  assert.equal(packageJson.version, "2.4.2");
 });
 
 test("release governance artifacts stay aligned with the baseline", () => {
@@ -164,12 +164,28 @@ test("Excel workbooks expose sheet selection", () => {
 });
 
 test("JSONL files are parsed as JSON Lines tables", () => {
-  assert.match(html, /accept="\.csv,\.tsv,\.txt,\.jsonl,\.xlsx,\.xls"/, "file picker should accept .jsonl files");
+  assert.match(html, /accept="\.csv,\.tsv,\.txt,\.json,\.jsonl,\.xlsx,\.xls"/, "file picker should accept .json and .jsonl files");
   assert.match(html, /function parseJsonlText\(/, "worker should expose JSONL text parsing");
   assert.match(html, /parseJsonlFile\(file\)/, "file loading should route .jsonl files to JSONL parsing");
   assert.match(html, /kind:\s*"parse-jsonl"/, "JSONL parser should use the worker path");
   assert.match(html, /application\/x-ndjson/, "native picker should advertise JSONL support");
   assert.match(html, /JSONL 解析失败/, "JSONL parse errors should be visible to users");
+});
+
+test("JSON object arrays use the indexed worker without an intermediate JSONL file", () => {
+  assert.match(html, /function parseJsonFile\(file\)/, "missing JSON import entry point");
+  assert.match(html, /parseLargeTextFile\(file,\s*"JSON"\)/, "JSON should use the indexed file path at every size");
+  assert.match(html, /application\/json/, "native picker should advertise JSON support");
+  assert.match(html, /async function scanJsonObjectArrayOffsets\(/, "missing streaming JSON array scanner");
+  assert.match(html, /message\.fileKind === "JSON"/, "large worker should route JSON files to the JSON indexer");
+  assert.match(html, /isTextTable = !\/\\\.\(\?:json\|jsonl\|xlsx\|xls\)\$\/i/, "only JSON/JSONL/Excel should keep the manual delimiter overrides disabled");
+});
+
+test("skipped non-object JSON elements stay visible instead of vanishing", () => {
+  assert.match(html, /function recordSkippedJsonElement\(/, "non-object elements should be recorded, not fail the load");
+  assert.match(html, /"非对象元素已跳过"/, "skipped elements should raise a dataset issue");
+  // 状态栏会被随后的选中消息冲掉，所以跳过数必须常驻在文件信息栏里
+  assert.match(html, /state\.file\.skippedElements \? `跳过 /, "file stats should carry the skipped element count");
 });
 
 test(".tsv imports take their delimiter from the extension, .csv does not", () => {
@@ -635,6 +651,7 @@ test("table rows are stored behind a chunked array facade", () => {
 test("large text files use a streamed offset index over the original File", () => {
   assert.match(html, /LARGE_TEXT_FILE_THRESHOLD\s*=\s*24 \* 1024 \* 1024/, "rich-text CSVs should switch to the streamed path at 24 MiB");
   assert.match(html, /LARGE_TEXT_FILE_MAX_BYTES\s*=\s*500 \* 1024 \* 1024/, "large-file capacity should be 500 MiB");
+  assert.match(html, /LARGE_OBJECT_ARRAY_FILE_MAX_BYTES\s*=\s*1024 \* 1024 \* 1024/, "object-array files index per record, so they get a 1 GiB cap");
   assert.match(html, /function createLargeDataWorker\(\)/, "missing large data worker factory");
   assert.match(html, /id="large-data-worker-source"/, "large data worker must be embedded in the single HTML build");
   assert.match(html, /file\.stream\(\)\.getReader\(\)/, "large data parser should stream the input file");

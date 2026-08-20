@@ -4,6 +4,16 @@ All notable user-facing changes are documented here.
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-08-20
+
+### Added
+
+- 支持直接打开 JSON 对象数组，以及根对象下唯一的对象数组；大文件按原文件对象偏移建立索引，不生成中间 JSONL 文件，超长单元格继续按需读取。
+- JSON 记录数组里混进 null、字符串或嵌套数组时，跳过这些元素并把它们计入异常，不再让整份文件打不开；文件信息栏常驻显示「跳过 N 项非对象元素」。一条对象都读不出来的数组（`[[1,2],[3,4]]`、`["a","b"]`）仍然按「不是记录数组」拒绝。同时，当根对象下有多个对象数组时，只要其中一个全是对象就选它，不再直接判为歧义。
+- 大文件模式的容量上限按索引形态区分：JSON/JSONL 每条记录只占一对字节偏移，上限从 500 MiB 提高到 1 GiB；CSV/TSV/TXT 的索引随 cell 数增长，仍为 500 MiB。此前一份 500 MiB 出头的 JSON 会被直接拒绝，而它转成 JSONL 后体积缩水反而能打开。
+
+## [2.4.1] - 2026-08-17
+
 ### Added
 
 - 导出拆分从「按份数均分」扩展为可按**行范围**拆分。拆分方式现在有五种：不拆分、按份数均分、按每份行数、按目标文件大小、自定义范围。自定义范围可逐份填写起止行并实时看到行数，附三个启发式填充按钮（均分 N 份、每份 N 行、按目标大小）和一个「检查并修正」；重叠与空隙只警示不阻止（导出两段互相重叠的样本是合理需求），但会明确告诉你哪几份重叠、有多少行不会被导出。行号是**当前视图内的序号**，与行筛选口径一致。
@@ -163,3 +173,5 @@ All notable user-facing changes are documented here.
 [2.3.8]: https://github.com/terrylyl/file-viewer/releases/tag/v2.3.8
 [2.3.9]: https://github.com/terrylyl/file-viewer/releases/tag/v2.3.9
 [2.4.0]: https://github.com/terrylyl/file-viewer/releases/tag/v2.4.0
+[2.4.1]: https://github.com/terrylyl/file-viewer/releases/tag/v2.4.1
+[2.4.2]: https://github.com/terrylyl/file-viewer/releases/tag/v2.4.2

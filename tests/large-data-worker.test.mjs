@@ -786,3 +786,166 @@ test("large data worker handles JSONL CRLF split across stream chunks", async ()
     { rowIndex: 1, row: ["2", "second"] },
   ]);
 });
+
+test("large data worker indexes a pretty JSON object array across byte boundaries", async () => {
+  const { context, messages } = loadLargeWorker();
+  const text = `\uFEFF[
+    {"10":"ten","2":"two","na\\u006de":"Alice","payload":{"tags":["a","]}"]}},
+    {"2":"deux","name":"Bob","extra":true}
+  ]`;
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [1, 2, 3, 7], "pretty.json"),
+    fileKind: "JSON",
+  } });
+
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.deepEqual(plain(loaded.result.headers), ["2", "10", "name", "payload", "extra"]);
+  assert.equal(loaded.result.rowCount, 2);
+  assert.equal(loaded.result.file.kind, "JSON");
+  assert.equal(loaded.result.file.delimiter, "$");
+
+  await context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0, 1] } });
+  assert.deepEqual(plain(messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["two", "ten", "Alice", '{"tags":["a","]}"]}', ""] },
+    { rowIndex: 1, row: ["deux", "", "Bob", "", "true"] },
+  ]);
+});
+
+test("large data worker finds the unique nested object array in a JSON wrapper", async () => {
+  const { context, messages } = loadLargeWorker();
+  const text = JSON.stringify({
+    total: 2,
+    tags: ["metadata", "not rows"],
+    empty: [],
+    response: { data: [{ id: 1, note: "a } ] , b" }, { id: 2, note: "ok" }] },
+  }, null, 2);
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [5, 1, 11, 2], "wrapped.json"),
+    fileKind: "JSON",
+  } });
+
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.deepEqual(plain(loaded.result.headers), ["id", "note"]);
+  assert.equal(loaded.result.rowCount, 2);
+  assert.equal(loaded.result.file.delimiter, "$.response.data");
+});
+
+test("large data worker rejects ambiguous or malformed JSON arrays", async () => {
+  const ambiguous = loadLargeWorker();
+  await ambiguous.context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile('{"left":[{"id":1}],"right":[{"id":2}]}', [3, 1, 5], "ambiguous.json"),
+    fileKind: "JSON",
+  } });
+  assert.match(ambiguous.messages.find((message) => message.type === "error").message, /多个对象数组/);
+
+  const malformedInputs = [
+    '[{"id":1},]',
+    '[{"id":tru}]',
+    '[{"id" 1}]',
+    '[{"id":"\\x"}]',
+    '[{"id":1}',
+  ];
+  // 注意 `[{"id":1},"not an object"]` 不在此列：语法本身是合法的，非对象元素
+  // 现在跳过并计入 issues，见「skips non-object JSON elements」。
+  for (const [index, input] of malformedInputs.entries()) {
+    const malformed = loadLargeWorker();
+    await malformed.context.self.onmessage({ data: {
+      kind: "load-large-file",
+      file: createChunkedFile(input, [1, 2, 3], `malformed-${index}.json`),
+      fileKind: "JSON",
+    } });
+    assert.ok(malformed.messages.find((message) => message.type === "error"), input);
+  }
+});
+
+test("large data worker keeps a 400k JSON cell lazy and exact", async () => {
+  const { context, messages } = loadLargeWorker();
+  const longText = `开${"x".repeat(400000)}终`;
+  const text = JSON.stringify([{ id: 1, content: longText }]);
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [65536, 7, 4093], "long-cell.json"),
+    fileKind: "JSON",
+  } });
+
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.equal(loaded.result.rowCount, 1);
+  await context.self.onmessage({ data: { kind: "get-previews", token: 1, indices: [0] } });
+  const preview = messages.find((message) => message.type === "previews").rows[0];
+  assert.equal(preview.row[1].length, 501);
+
+  await context.self.onmessage({ data: { kind: "get-cell", token: 2, rowIndex: 0, columnIndex: 1 } });
+  assert.equal(messages.find((message) => message.type === "cell").cell.value, longText);
+});
+
+test("large data worker skips non-object JSON elements instead of failing the file", async () => {
+  const { context, messages } = loadLargeWorker();
+  const text = JSON.stringify([
+    { id: 1, name: "Alice" },
+    null,
+    { id: 2, name: "Bob" },
+    "junk",
+    [1, 2],
+    { id: 3, name: "Carol" },
+  ]);
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [1, 2, 3, 7], "holes.json"),
+    fileKind: "JSON",
+  } });
+
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.equal(loaded.result.rowCount, 3, "object elements should still load");
+  assert.equal(loaded.result.file.skippedElements, 3);
+  assert.deepEqual(plain(loaded.result.headers), ["id", "name"]);
+
+  const skipIssues = loaded.result.issues.inconsistentRows.filter((issue) => issue.type === "非对象元素已跳过");
+  assert.deepEqual(plain(skipIssues.map((issue) => issue.detail)), [
+    "源数组第 2 项是null，不能作为一行",
+    "源数组第 4 项是非对象值，不能作为一行",
+    "源数组第 5 项是数组，不能作为一行",
+  ]);
+  // 跳过的元素没有对应表格行，行号必须留空而不是指向别人的行
+  assert.deepEqual(plain(skipIssues.map((issue) => issue.rowNumber)), [-1, -1, -1]);
+
+  await context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0, 1, 2] } });
+  assert.deepEqual(plain(messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["1", "Alice"] },
+    { rowIndex: 1, row: ["2", "Bob"] },
+    { rowIndex: 2, row: ["3", "Carol"] },
+  ]);
+});
+
+test("large data worker still rejects arrays that hold no objects at all", async () => {
+  for (const text of ['[[1,2],[3,4]]', '["a","b"]', '[null,null]', '{"a":1,"b":2}']) {
+    const { context, messages } = loadLargeWorker();
+    await context.self.onmessage({ data: {
+      kind: "load-large-file",
+      file: createChunkedFile(text, [3, 1, 5], "no-objects.json"),
+      fileKind: "JSON",
+    } });
+    assert.match(
+      messages.find((message) => message.type === "error").message,
+      /仅支持 JSON 根对象数组/,
+      `${text} 不该被当成记录数组`,
+    );
+  }
+});
+
+test("large data worker prefers the clean object array when another one has holes", async () => {
+  const { context, messages } = loadLargeWorker();
+  const text = JSON.stringify({ mixed: [{ a: 1 }, "junk"], data: [{ id: 1 }, { id: 2 }] });
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [4, 1, 9], "prefer-clean.json"),
+    fileKind: "JSON",
+  } });
+
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.equal(loaded.result.file.delimiter, "$.data");
+  assert.equal(loaded.result.rowCount, 2);
+  assert.equal(loaded.result.file.skippedElements, 0);
+});

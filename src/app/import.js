@@ -15,6 +15,8 @@ function updateFileStats() {
     state.file.sheetCount ? `${state.file.sheetCount} sheets` : "",
     `${state.file.parseMs} ms`,
     `${issueCount.toLocaleString()} 个异常`,
+    // 静默丢记录比直接报错更危险：跳过了多少必须常驻显示，状态栏会被后续消息冲掉。
+    state.file.skippedElements ? `跳过 ${state.file.skippedElements.toLocaleString()} 项非对象元素` : "",
   ].filter(Boolean);
   if ((state.issues.duplicateColumns || []).length) {
     stats.push(`重复列名 ${(state.issues.duplicateColumns || []).length}`);
@@ -194,19 +196,24 @@ function cancelActiveLoad() {
 
 async function parseLargeTextFile(file, fileKind) {
   const loadToken = beginLoad();
-  if (file.size > LARGE_TEXT_FILE_MAX_BYTES) {
-    const message = `大文件模式当前上限为 ${formatBytes(LARGE_TEXT_FILE_MAX_BYTES)}；请先拆分文件后重试`;
-    setProgress(0, `大文件解析失败：${message}`);
+  const indexedLabel = fileKind === "JSON" ? "JSON" : "大文件";
+  // 对象数组（JSON/JSONL）的索引按记录建，不随列数增长，容量上限比 CSV 高一档。
+  const maxBytes = fileKind === "JSON" || fileKind === "JSONL"
+    ? LARGE_OBJECT_ARRAY_FILE_MAX_BYTES
+    : LARGE_TEXT_FILE_MAX_BYTES;
+  if (file.size > maxBytes) {
+    const message = `大文件模式当前上限为 ${formatBytes(maxBytes)}；请先拆分文件后重试`;
+    setProgress(0, `${indexedLabel}解析失败：${message}`);
     els.emptyState.style.display = "grid";
     els.emptyState.querySelector("strong").textContent = "文件超过读取上限";
     els.emptyState.querySelector("span").textContent = message;
     return;
   }
   resetExcelWorkbook();
-  setProgress(0.01, "准备大文件读取");
+  setProgress(0.01, fileKind === "JSON" ? "准备 JSON 索引" : "准备大文件读取");
   els.cancelLoadButton.hidden = false;
   els.emptyState.style.display = "grid";
-  els.emptyState.querySelector("strong").textContent = "正在流式解析大文件";
+  els.emptyState.querySelector("strong").textContent = fileKind === "JSON" ? "正在解析 JSON" : "正在流式解析大文件";
   els.emptyState.querySelector("span").textContent = `${file.name} · 正在建立原文件偏移索引，不会复制完整文件`;
   let worker = null;
   let lastActivityAt = Date.now();
@@ -220,8 +227,8 @@ async function parseLargeTextFile(file, fileKind) {
     els.cancelLoadButton.hidden = true;
     state.worker = null;
     worker?.terminate();
-    setProgress(0, `大文件解析失败：${message}`);
-    els.emptyState.querySelector("strong").textContent = "大文件解析失败";
+    setProgress(0, `${indexedLabel}解析失败：${message}`);
+    els.emptyState.querySelector("strong").textContent = `${indexedLabel}解析失败`;
     els.emptyState.querySelector("span").textContent = message;
   };
   try {
@@ -258,7 +265,7 @@ async function parseLargeTextFile(file, fileKind) {
       els.cancelLoadButton.hidden = true;
       state.worker = null;
       setDataset({ ...message.result, largeWorker: worker, rowCount: message.result.rowCount });
-      els.leftStatus.textContent = `大文件已就绪：${message.result.rowCount.toLocaleString()} 行；当前仅缓存视口附近的数据`;
+      els.leftStatus.textContent = `${indexedLabel}已就绪：${message.result.rowCount.toLocaleString()} 行；当前仅缓存视口附近的数据`;
       return;
     }
     if (message.type === "error") {
@@ -469,6 +476,10 @@ async function parseJsonlFile(file) {
   }
 }
 
+async function parseJsonFile(file) {
+  await parseLargeTextFile(file, "JSON");
+}
+
 function refreshIssuesAfterCellEdits(rowIndexes) {
   const touchedRows = new Set([...rowIndexes].filter((rowIndex) => Number.isInteger(rowIndex) && rowIndex >= 0));
   const keepUntouchedRowIssue = (issue) => !touchedRows.has((issue.rowNumber || 0) - 2);
@@ -562,6 +573,7 @@ async function openFileWithPicker() {
           description: "Table files",
           accept: {
             "text/csv": [".csv", ".tsv", ".txt"],
+            "application/json": [".json"],
             "application/x-ndjson": [".jsonl"],
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
             "application/vnd.ms-excel": [".xls"],
@@ -596,11 +608,13 @@ function handleFiles(files, sourceFileHandle = null) {
   closeClipboardImportPopover();
   // 手动分隔符/表头行只对上一份文件成立，换文件一律回到自动
   resetImportOverrides();
-  const isTextTable = !lower.endsWith(".xlsx") && !lower.endsWith(".xls") && !lower.endsWith(".jsonl");
+  const isTextTable = !/\.(?:json|jsonl|xlsx|xls)$/i.test(lower);
   state.sourceTextFile = isTextTable ? file : null;
   setImportOverridesEnabled(isTextTable);
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
     parseExcelFile(file);
+  } else if (lower.endsWith(".json")) {
+    parseJsonFile(file);
   } else if (lower.endsWith(".jsonl")) {
     parseJsonlFile(file);
   } else {
