@@ -171,11 +171,23 @@ function setImportOverridesEnabled(enabled) {
   els.strictCsvInput.disabled = !enabled;
 }
 
+// 记录路径只对 JSON 有意义，别的格式连控件都不出现
+function setJsonPathOverrideEnabled(enabled) {
+  els.jsonRecordsPathLabel.hidden = !enabled;
+  els.jsonRecordsPathInput.disabled = !enabled;
+}
+
+function resolveImportRecordsPath() {
+  return els.jsonRecordsPathInput.value.trim();
+}
+
 // 换文件时必须清掉：上一份文件的手动分隔符静默套到新文件上比探测判错更难查。
 // 「严格 CSV」不在此列——它和编码一样是使用者对解析方式的偏好，不是某个文件的属性。
 function resetImportOverrides() {
   els.delimiterSelect.value = "";
   els.headerRowInput.value = "";
+  els.jsonRecordsPathInput.value = "";
+  els.jsonRecordsPathInput.placeholder = "自动";
 }
 
 function reimportWithOverrides() {
@@ -183,6 +195,14 @@ function reimportWithOverrides() {
   if (!file) return;
   if (!confirmDatasetReplacement()) return;
   parseCsvFile(file);
+}
+
+// 记录路径改了要重扫一遍原文件；大文件模式下原始 File 一直握在手里，不用重新选。
+function reimportJsonWithRecordsPath() {
+  const file = state.sourceJsonFile;
+  if (!file) return;
+  if (!confirmDatasetReplacement()) return;
+  parseJsonFile(file);
 }
 
 function cancelActiveLoad() {
@@ -265,6 +285,8 @@ async function parseLargeTextFile(file, fileKind) {
       els.cancelLoadButton.hidden = true;
       state.worker = null;
       setDataset({ ...message.result, largeWorker: worker, rowCount: message.result.rowCount });
+      // 自动识别出来的路径回填成 placeholder：使用者要改的时候才知道从哪儿改起
+      if (fileKind === "JSON") els.jsonRecordsPathInput.placeholder = message.result.file?.delimiter || "自动";
       els.leftStatus.textContent = `${indexedLabel}已就绪：${message.result.rowCount.toLocaleString()} 行；当前仅缓存视口附近的数据`;
       return;
     }
@@ -284,6 +306,7 @@ async function parseLargeTextFile(file, fileKind) {
     delimiter: resolveImportDelimiter(file),
     headerRow: resolveImportHeaderRow(),
     strict: resolveImportStrict(),
+    recordsPath: fileKind === "JSON" ? resolveImportRecordsPath() : "",
     encoding: els.encodingSelect.value,
     previewLimit: PREVIEW_LIMIT,
     longFieldThreshold: 50000,
@@ -610,7 +633,10 @@ function handleFiles(files, sourceFileHandle = null) {
   resetImportOverrides();
   const isTextTable = !/\.(?:json|jsonl|xlsx|xls)$/i.test(lower);
   state.sourceTextFile = isTextTable ? file : null;
+  const isJson = /.json$/i.test(lower);
+  state.sourceJsonFile = isJson ? file : null;
   setImportOverridesEnabled(isTextTable);
+  setJsonPathOverrideEnabled(isJson);
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
     parseExcelFile(file);
   } else if (lower.endsWith(".json")) {

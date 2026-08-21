@@ -839,7 +839,7 @@ test("large data worker rejects ambiguous or malformed JSON arrays", async () =>
     file: createChunkedFile('{"left":[{"id":1}],"right":[{"id":2}]}', [3, 1, 5], "ambiguous.json"),
     fileKind: "JSON",
   } });
-  assert.match(ambiguous.messages.find((message) => message.type === "error").message, /多个对象数组/);
+  assert.match(ambiguous.messages.find((message) => message.type === "error").message, /多个记录数组/);
 
   const malformedInputs = [
     '[{"id":1},]',
@@ -919,17 +919,17 @@ test("large data worker skips non-object JSON elements instead of failing the fi
   ]);
 });
 
-test("large data worker still rejects arrays that hold no objects at all", async () => {
-  for (const text of ['[[1,2],[3,4]]', '["a","b"]', '[null,null]', '{"a":1,"b":2}']) {
+test("large data worker still rejects arrays whose elements can never be rows", async () => {
+  for (const text of ['["a","b"]', "[null,null]", "[1,2,3]"]) {
     const { context, messages } = loadLargeWorker();
     await context.self.onmessage({ data: {
       kind: "load-large-file",
-      file: createChunkedFile(text, [3, 1, 5], "no-objects.json"),
+      file: createChunkedFile(text, [3, 1, 5], "no-records.json"),
       fileKind: "JSON",
     } });
     assert.match(
       messages.find((message) => message.type === "error").message,
-      /仅支持 JSON 根对象数组/,
+      /仅支持 JSON 对象数组、数组的数组，或顶层单个对象/,
       `${text} 不该被当成记录数组`,
     );
   }
@@ -948,4 +948,171 @@ test("large data worker prefers the clean object array when another one has hole
   assert.equal(loaded.result.file.delimiter, "$.data");
   assert.equal(loaded.result.rowCount, 2);
   assert.equal(loaded.result.file.skippedElements, 0);
+});
+
+test("large data worker accepts JSON numbers longer than the primitive guard used to allow", async () => {
+  const { context, messages } = loadLargeWorker();
+  const bigInteger = "1".repeat(70);
+  const precise = `0.${"1".repeat(80)}`;
+  const text = `[{"id":${bigInteger},"ratio":${precise}}]`;
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [1, 2, 3, 7], "long-numbers.json"),
+    fileKind: "JSON",
+  } });
+
+  assert.equal(messages.find((message) => message.type === "error"), undefined, "long numeric literals are valid JSON");
+  assert.equal(messages.find((message) => message.type === "loaded").result.rowCount, 1);
+
+  // 上限仍在，只是抬高到真实数据到不了的地方
+  const overflow = loadLargeWorker();
+  await overflow.context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(`[{"id":${"1".repeat(600)}}]`, [64], "overflow.json"),
+    fileKind: "JSON",
+  } });
+  assert.match(overflow.messages.find((message) => message.type === "error").message, /超过 512 字节/);
+});
+
+test("large data worker explains that JSON must be UTF-8 instead of leaking the decoder error", async () => {
+  const { context, messages } = loadLargeWorker();
+  // [{"a":"中文"}] 用 GB18030 编码：0xd6d0 0xcec4
+  const bytes = new Uint8Array([
+    0x5b, 0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xd6, 0xd0, 0xce, 0xc4, 0x22, 0x7d, 0x5d,
+  ]);
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createByteFile(bytes, [3, 1, 5], "gb18030.json"),
+    fileKind: "JSON",
+  } });
+
+  const error = messages.find((message) => message.type === "error");
+  assert.match(error.message, /JSON 仅支持 UTF-8 编码/);
+  assert.doesNotMatch(error.message, /第 1 项/, "编码问题是整份文件的问题，不该报成某一条记录");
+  assert.doesNotMatch(error.message, /encoding utf-8/, "不该泄漏 TextDecoder 的英文原文");
+});
+
+test("large data worker reads an array of arrays, taking a leading string row as headers", async () => {
+  const withHeader = loadLargeWorker();
+  await withHeader.context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile('[["id","name"],[1,"Alice"],[2,"Bob"]]', [1, 2, 3, 7], "rows.json"),
+    fileKind: "JSON",
+  } });
+  const loaded = withHeader.messages.find((message) => message.type === "loaded");
+  assert.deepEqual(plain(loaded.result.headers), ["id", "name"]);
+  assert.equal(loaded.result.rowCount, 2, "表头行不能再作为数据行出现");
+  await withHeader.context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0, 1] } });
+  assert.deepEqual(plain(withHeader.messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["1", "Alice"] },
+    { rowIndex: 1, row: ["2", "Bob"] },
+  ]);
+
+  // 首行不全是字符串就不当表头，改用位置列名，一行数据都不丢
+  const noHeader = loadLargeWorker();
+  await noHeader.context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile("[[1,2],[3,4,5]]", [2, 1, 9], "matrix.json"),
+    fileKind: "JSON",
+  } });
+  const matrix = noHeader.messages.find((message) => message.type === "loaded");
+  assert.deepEqual(plain(matrix.result.headers), ["Column 1", "Column 2", "Column 3"], "列宽取各行最大值");
+  assert.equal(matrix.result.rowCount, 2);
+  await noHeader.context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0, 1] } });
+  assert.deepEqual(plain(noHeader.messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["1", "2", ""] },
+    { rowIndex: 1, row: ["3", "4", "5"] },
+  ]);
+});
+
+test("large data worker falls back to the root object as a single row", async () => {
+  const { context, messages } = loadLargeWorker();
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile('{"id":1,"name":"张三","tags":["a","b"]}', [1, 3, 7], "single.json"),
+    fileKind: "JSON",
+  } });
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.deepEqual(plain(loaded.result.headers), ["id", "name", "tags"]);
+  assert.equal(loaded.result.rowCount, 1);
+  assert.equal(loaded.result.file.delimiter, "$");
+  await context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0] } });
+  assert.deepEqual(plain(messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["1", "张三", '["a","b"]'] },
+  ]);
+});
+
+test("large data worker honours a manual records path and merges repeats of it", async () => {
+  const { context, messages } = loadLargeWorker();
+  const text = JSON.stringify({
+    pages: [
+      { page: 1, rows: [{ id: 1 }, { id: 2 }] },
+      { page: 2, rows: [{ id: 3 }] },
+    ],
+  });
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [1, 2, 3, 7], "paged.json"),
+    fileKind: "JSON",
+    recordsPath: "$.pages[].rows",
+  } });
+  const loaded = messages.find((message) => message.type === "loaded");
+  assert.equal(loaded.result.file.delimiter, "$.pages[].rows");
+  assert.equal(loaded.result.rowCount, 3, "同一路径下的多个数组按文件顺序合并");
+  await context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0, 1, 2] } });
+  assert.deepEqual(plain(messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["1"] },
+    { rowIndex: 1, row: ["2"] },
+    { rowIndex: 2, row: ["3"] },
+  ]);
+
+  // 不给路径时选中的是外层 pages，这正是需要手工覆盖的场景
+  const auto = loadLargeWorker();
+  await auto.context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile(text, [5], "paged.json"),
+    fileKind: "JSON",
+  } });
+  assert.equal(auto.messages.find((message) => message.type === "loaded").result.file.delimiter, "$.pages");
+});
+
+test("large data worker lists the available paths when the manual one matches nothing", async () => {
+  const { context, messages } = loadLargeWorker();
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile('{"data":[{"id":1}],"meta":{"tags":["x"]}}', [4, 1, 11], "wrong-path.json"),
+    fileKind: "JSON",
+    recordsPath: "$.records",
+  } });
+  const error = messages.find((message) => message.type === "error");
+  assert.match(error.message, /记录路径 \$\.records 没有匹配到任何数组/);
+  assert.match(error.message, /\$\.data/, "要把可选路径列出来，否则使用者只能猜");
+  assert.match(error.message, /\$\.meta\.tags/);
+});
+
+test("large data worker points at an ambiguous file's records path control", async () => {
+  const { context, messages } = loadLargeWorker();
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile('{"left":[{"id":1}],"right":[{"id":2}]}', [3, 1, 5], "ambiguous.json"),
+    fileKind: "JSON",
+  } });
+  const error = messages.find((message) => message.type === "error");
+  assert.match(error.message, /检测到多个记录数组（\$\.left、\$\.right）/);
+  assert.match(error.message, /记录路径/, "报错要告诉使用者去哪儿指定");
+
+  // 指定之后就能读出来
+  const picked = loadLargeWorker();
+  await picked.context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createChunkedFile('{"left":[{"id":1}],"right":[{"id":2}]}', [3, 1, 5], "ambiguous.json"),
+    fileKind: "JSON",
+    recordsPath: "$.right",
+  } });
+  const loaded = picked.messages.find((message) => message.type === "loaded");
+  assert.equal(loaded.result.rowCount, 1);
+  await picked.context.self.onmessage({ data: { kind: "get-rows", token: 1, indices: [0] } });
+  assert.deepEqual(plain(picked.messages.find((message) => message.type === "rows").rows), [
+    { rowIndex: 0, row: ["2"] },
+  ]);
 });

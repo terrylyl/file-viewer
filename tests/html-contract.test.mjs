@@ -181,6 +181,27 @@ test("JSON object arrays use the indexed worker without an intermediate JSONL fi
   assert.match(html, /isTextTable = !\/\\\.\(\?:json\|jsonl\|xlsx\|xls\)\$\/i/, "only JSON/JSONL/Excel should keep the manual delimiter overrides disabled");
 });
 
+test("JSON records path can be overridden by hand", () => {
+  for (const id of ["jsonRecordsPathLabel", "jsonRecordsPathInput"]) {
+    assert.match(html, new RegExp(`id="${id}"`), `missing DOM id ${id}`);
+  }
+  assert.match(html, /function setJsonPathOverrideEnabled\(/, "the records path control is JSON-only");
+  assert.match(html, /function reimportJsonWithRecordsPath\(/, "changing the path should re-scan the source file");
+  assert.match(
+    html,
+    /els\.jsonRecordsPathInput\.addEventListener\("change",\s*reimportJsonWithRecordsPath\)/,
+    "records path input must be wired to the re-import",
+  );
+  assert.match(html, /recordsPath: fileKind === "JSON"/, "records path should reach the large data worker");
+  assert.match(html, /options\.recordsPath/, "worker scanner should accept a manual records path");
+});
+
+test("JSON rows may be arrays or a single root object", () => {
+  assert.match(html, /jsonRecordShape/, "worker should track whether rows are objects or arrays");
+  assert.match(html, /function resolveJsonArrayHeaderNames\(/, "array rows need a header-row decision");
+  assert.match(html, /根对象作为单行/, "a lone root object should still open as one row");
+});
+
 test("skipped non-object JSON elements stay visible instead of vanishing", () => {
   assert.match(html, /function recordSkippedJsonElement\(/, "non-object elements should be recorded, not fail the load");
   assert.match(html, /"非对象元素已跳过"/, "skipped elements should raise a dataset issue");

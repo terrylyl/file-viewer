@@ -410,6 +410,10 @@ label {
   width: 74px;
 }
 
+.json-records-path-input {
+  width: 168px;
+}
+
 .header-row-input {
   width: 74px;
 }

@@ -27,6 +27,11 @@ const CELL_FLAG_QUOTED = 1;
 const JSON_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 // 被跳过的非对象元素只留前几十条样本；总数另计，不受这个上限影响。
 const JSON_SKIPPED_ELEMENT_SAMPLE_LIMIT = 50;
+// true/false/null 和数字字面量的长度上限。JSON 数字本身无长度上限，这里只是
+// 不让畸形文件把缓冲无限撑大，所以取一个真实数据不可能达到的值。
+const JSON_MAX_PRIMITIVE_BYTES = 512;
+// 手工指定记录路径没匹配上时，回报文件里都有哪些数组路径可选。
+const JSON_ARRAY_PATH_SAMPLE_LIMIT = 30;
 
 const BYTE_QUOTE = 0x22;
 const BYTE_COLON = 0x3a;
@@ -59,6 +64,10 @@ let cellStarts = new Uint32Array();
 let cellEnds = new Uint32Array();
 let cellFlags = new Uint8Array();
 let jsonlRowStarts = new Uint32Array();
+// "object"：每行是一个 JSON object，列名是 key 的并集。
+// "array"：每行是一个 JSON 数组，列按下标取值，rawHeaders 存的是 "0"/"1"/...
+//（JS 数组用字符串下标取值同样成立，读行代码因此一行都不用改）。
+let jsonRecordShape = "object";
 let jsonlRowEnds = new Uint32Array();
 let virtualColumns = new Map();
 let cellOverrides = new Map();
@@ -1381,14 +1390,39 @@ function recordSkippedJsonElement(candidate, valueType) {
   candidate.skippedSamples.push({ ordinal: candidate.elementCount, type: valueType });
 }
 
-// 只负责验证 JSON 结构并找出对象数组的元素边界；列名仍由后续逐条 JSON.parse
+function createJsonArrayCandidate(path) {
+  return {
+    path,
+    // 对象元素与数组元素分开记：选中哪一种要等整个数组扫完才知道，
+    // 分两副偏移表比事后按 kind 过滤省一次全量拷贝。
+    objectStarts: createGrowableU32(),
+    objectEnds: createGrowableU32(),
+    arrayStarts: createGrowableU32(),
+    arrayEnds: createGrowableU32(),
+    elementCount: 0,
+    skipped: 0,
+    skippedSamples: [],
+  };
+}
+
+// 只负责验证 JSON 结构并找出记录数组的元素边界；列名仍由后续逐条 JSON.parse
 // 收集，避免在字节扫描器里复制一套属性名转义和 Object.keys 排序语义。
-async function scanJsonObjectArrayOffsets(file, reportProgress) {
+// options.recordsPath：使用者手工指定的记录数组路径。给了它就不再自动挑选，
+// 同一路径下的多个数组（`$.pages[].rows`）会按文件顺序合并成一份记录。
+async function scanJsonObjectArrayOffsets(file, reportProgress, options = {}) {
+  const recordsPath = String(options.recordsPath || "").trim();
+  // 自动模式只有 pathEligible 的节点需要 path；手工模式要拿每个数组的 path 去比对，
+  // 只能全算。这条路径本来就是自动识别失败后才走的，慢一点可以接受。
+  const trackAllPaths = Boolean(recordsPath);
   const prefix = new Uint8Array(await file.slice(0, Math.min(3, file.size)).arrayBuffer());
   const bomLength = prefix.length >= 3 && prefix[0] === 0xef && prefix[1] === 0xbb && prefix[2] === 0xbf ? 3 : 0;
   const reader = file.stream().getReader();
   const stack = [];
   const candidates = [];
+  const seenArrayPaths = [];
+  let requestedCandidate = null;
+  let rootObjectStart = -1;
+  let rootObjectEnd = -1;
   const keyDecoder = new TextDecoder("utf-8", { fatal: true });
   let rootState = "value";
   let processedBytes = 0;
@@ -1418,23 +1452,27 @@ async function scanJsonObjectArrayOffsets(file, reportProgress) {
     if (!parent) {
       if (rootState !== "value") fail(offset, "根节点后存在多余内容");
       rootState = "end";
+      if (valueType === "object") rootObjectStart = offset;
     } else if (parent.type === "object") {
       if (parent.state !== "value") fail(offset, "对象属性缺少冒号或分隔符");
       pathEligible = parent.pathEligible;
       // path 只有 pathEligible 为真时才会被读到。记录数组内部的每个属性值都算一遍
       // 正则加字符串拼接，在 500 MiB 文件上是几千万次纯浪费（实测占扫描耗时约 25%）。
-      if (pathEligible) path = `${parent.path}${formatJsonPathKey(parent.currentKey)}`;
+      if (pathEligible || trackAllPaths) path = `${parent.path}${formatJsonPathKey(parent.currentKey)}`;
       parent.currentKey = "";
       parent.state = "commaOrEnd";
     } else {
       if (parent.state !== "valueOrEnd" && parent.state !== "value") fail(offset, "数组元素之间缺少逗号");
       pathEligible = false;
-      if (parent.pathEligible) path = `${parent.path}[]`;
+      if (parent.pathEligible || trackAllPaths) path = `${parent.path}[]`;
       parent.state = "commaOrEnd";
       if (parent.candidate) {
         parent.candidate.elementCount += 1;
-        if (valueType === "object") recordCandidate = parent.candidate;
-        else recordSkippedJsonElement(parent.candidate, valueType);
+        // 对象和数组都可能是"一行"：具体用哪一种等整个数组扫完再定。
+        if (valueType === "object" || valueType === "array") recordCandidate = parent.candidate;
+        // skipped 记的是"对象模式下会被跳过的元素"，数组元素也算在内——
+        // 选中数组行模式时这份计数用不上，那时按元素总数减真正成行的算。
+        if (valueType !== "object") recordSkippedJsonElement(parent.candidate, valueType);
       }
     }
     return { path, pathEligible, recordCandidate };
@@ -1502,7 +1540,13 @@ async function scanJsonObjectArrayOffsets(file, reportProgress) {
         finishPrimitive(offset);
         processByte(byte, offset);
       } else {
-        if (byte > 0x7f || primitiveBytes.length >= 64) fail(offset, "无效的 JSON 基础值");
+        if (byte > 0x7f) fail(offset, "无效的 JSON 基础值");
+        // 上限只是防止畸形文件把缓冲撑爆，不该误伤合法值：JSON 数字长度没有上限，
+        // 高精度小数和超长数值 ID 都可能超过几十位。所以留足余量再报错，
+        // 并且说清楚是"过长"而不是"无效"。
+        if (primitiveBytes.length >= JSON_MAX_PRIMITIVE_BYTES) {
+          fail(offset, `JSON 基础值超过 ${JSON_MAX_PRIMITIVE_BYTES} 字节，源文件可能已损坏`);
+        }
         primitiveBytes.push(byte);
       }
       return;
@@ -1516,13 +1560,13 @@ async function scanJsonObjectArrayOffsets(file, reportProgress) {
       inString = true;
       stringEscaped = false;
       unicodeDigitsRemaining = 0;
-      captureString = Boolean(isKey && context.pathEligible);
+      captureString = Boolean(isKey && (context.pathEligible || trackAllPaths));
       stringBytes = captureString ? [BYTE_QUOTE] : [];
       return;
     }
     if (byte === BYTE_OPEN_BRACE) {
       const value = beginValue("object", offset);
-      if (value.recordCandidate) value.recordCandidate.starts.push(offset);
+      if (value.recordCandidate) value.recordCandidate.objectStarts.push(offset);
       stack.push({
         type: "object",
         state: "keyOrEnd",
@@ -1530,29 +1574,54 @@ async function scanJsonObjectArrayOffsets(file, reportProgress) {
         pathEligible: value.pathEligible,
         currentKey: "",
         recordCandidate: value.recordCandidate,
+        isRoot: stack.length === 0,
       });
       return;
     }
     if (byte === BYTE_OPEN_BRACKET) {
       const value = beginValue("array", offset);
-      const candidate = value.pathEligible
-        ? { path: value.path, starts: createGrowableU32(), ends: createGrowableU32(), elementCount: 0, skipped: 0, skippedSamples: [] }
-        : null;
-      if (candidate) candidates.push(candidate);
-      stack.push({ type: "array", state: "valueOrEnd", path: value.path, pathEligible: false, candidate });
+      if (value.recordCandidate) value.recordCandidate.arrayStarts.push(offset);
+      let candidate = null;
+      if (recordsPath) {
+        if (seenArrayPaths.length < JSON_ARRAY_PATH_SAMPLE_LIMIT && !seenArrayPaths.includes(value.path)) {
+          seenArrayPaths.push(value.path);
+        }
+        // 手工路径下同一个 path 可能对应多个数组（`$.pages[].rows`）：
+        // 合并进同一份候选，扫描是顺序的，偏移天然有序。
+        if (value.path === recordsPath) {
+          if (!requestedCandidate) {
+            requestedCandidate = createJsonArrayCandidate(value.path);
+            candidates.push(requestedCandidate);
+          }
+          candidate = requestedCandidate;
+        }
+      } else if (value.pathEligible) {
+        candidate = createJsonArrayCandidate(value.path);
+        candidates.push(candidate);
+      }
+      stack.push({
+        type: "array",
+        state: "valueOrEnd",
+        path: value.path,
+        pathEligible: false,
+        candidate,
+        recordCandidate: value.recordCandidate,
+      });
       return;
     }
     if (byte === BYTE_CLOSE_BRACE) {
       if (!context || context.type !== "object") fail(offset, "多余的右花括号");
       if (context.state !== "keyOrEnd" && context.state !== "commaOrEnd") fail(offset, "对象在属性尚未完成时结束");
       stack.pop();
-      if (context.recordCandidate) context.recordCandidate.ends.push(offset + 1);
+      if (context.recordCandidate) context.recordCandidate.objectEnds.push(offset + 1);
+      if (context.isRoot) rootObjectEnd = offset + 1;
       return;
     }
     if (byte === BYTE_CLOSE_BRACKET) {
       if (!context || context.type !== "array") fail(offset, "多余的右方括号");
       if (context.state !== "valueOrEnd" && context.state !== "commaOrEnd") fail(offset, "数组在元素尚未完成时结束");
       stack.pop();
+      if (context.recordCandidate) context.recordCandidate.arrayEnds.push(offset + 1);
       return;
     }
     if (byte === BYTE_COLON) {
@@ -1585,30 +1654,66 @@ async function scanJsonObjectArrayOffsets(file, reportProgress) {
   if (stack.length) fail(file.size, "对象或数组未闭合");
   if (rootState !== "end") fail(file.size, "文件中没有 JSON 根节点");
 
-  // 有元素却一条对象都没有的数组（`["a","b"]`、`[[1,2]]`）不是记录数组；
+  const rowCountOf = (candidate) => candidate.objectStarts.length || candidate.arrayStarts.length;
+  const describeAvailablePaths = () => (seenArrayPaths.length
+    ? `文件中的数组路径有：${seenArrayPaths.join("、")}`
+    : "文件里没有数组");
+
+  if (recordsPath && !requestedCandidate) {
+    throw new Error(`记录路径 ${recordsPath} 没有匹配到任何数组。${describeAvailablePaths()}`);
+  }
+
+  // 元素既不是对象也不是数组的数组（`["a","b"]`）不是记录数组；
   // 空数组仍然保留为兜底候选，口径与之前一致。
   const usableCandidates = candidates.filter((candidate) =>
-    candidate.starts.length === candidate.ends.length
-    && (candidate.starts.length > 0 || candidate.elementCount === 0));
-  if (!usableCandidates.length) throw new Error("当前仅支持 JSON 根对象数组，或根对象下唯一的对象数组");
-  const nonEmptyCandidates = usableCandidates.filter((candidate) => candidate.starts.length);
+    candidate.objectStarts.length === candidate.objectEnds.length
+    && candidate.arrayStarts.length === candidate.arrayEnds.length
+    && (rowCountOf(candidate) > 0 || candidate.elementCount === 0));
+
+  if (!usableCandidates.length) {
+    if (recordsPath) {
+      throw new Error(`记录路径 ${recordsPath} 指向的数组里没有可以当成行的元素（元素必须是对象或数组）`);
+    }
+    // 顶层就是一个对象时，把它整体当成一行——比直接拒绝有用，且不会和任何候选冲突
+    if (rootObjectStart >= 0 && rootObjectEnd > rootObjectStart) {
+      reportProgress(file.size, true, "已定位记录：根对象作为单行");
+      const starts = createGrowableU32(1);
+      const ends = createGrowableU32(1);
+      starts.push(rootObjectStart);
+      ends.push(rootObjectEnd);
+      return { starts: starts.toTyped(), ends: ends.toTyped(), path: "$", shape: "object", skipped: 0, skippedSamples: [] };
+    }
+    throw new Error("当前仅支持 JSON 对象数组、数组的数组，或顶层单个对象");
+  }
+
+  const nonEmptyCandidates = usableCandidates.filter((candidate) => rowCountOf(candidate) > 0);
   let selectableCandidates = nonEmptyCandidates.length ? nonEmptyCandidates : usableCandidates;
-  // 混进非对象元素的数组更像是被顺带扫到的；只要还有全是对象的候选就不算歧义。
+  // 对象数组比数组的数组更可能是使用者要的记录集；两者都在时不算歧义。
+  if (selectableCandidates.length > 1) {
+    const objectRowCandidates = selectableCandidates.filter((candidate) => candidate.objectStarts.length);
+    if (objectRowCandidates.length) selectableCandidates = objectRowCandidates;
+  }
+  // 混进非记录元素的数组更像是被顺带扫到的；只要还有干净的候选就不算歧义。
   if (selectableCandidates.length > 1) {
     const cleanCandidates = selectableCandidates.filter((candidate) => !candidate.skipped);
     if (cleanCandidates.length) selectableCandidates = cleanCandidates;
   }
   if (selectableCandidates.length > 1) {
-    throw new Error(`检测到多个对象数组（${selectableCandidates.map((candidate) => candidate.path).join("、")}），轻量版暂不自动选择`);
+    throw new Error(`检测到多个记录数组（${selectableCandidates.map((candidate) => candidate.path).join("、")}），请在「记录路径」里指定一个`);
   }
+
   const selected = selectableCandidates[0];
+  const useArrayRows = selected.objectStarts.length === 0 && selected.arrayStarts.length > 0;
   reportProgress(file.size, true, `已定位记录数组 ${selected.path}`);
   return {
-    starts: selected.starts.toTyped(),
-    ends: selected.ends.toTyped(),
+    starts: useArrayRows ? selected.arrayStarts.toTyped() : selected.objectStarts.toTyped(),
+    ends: useArrayRows ? selected.arrayEnds.toTyped() : selected.objectEnds.toTyped(),
     path: selected.path,
-    skipped: selected.skipped,
-    skippedSamples: selected.skippedSamples,
+    shape: useArrayRows ? "array" : "object",
+    // 数组行模式下 skippedSamples 记的是"非对象元素"，正好包含全部数组行，没有意义，
+    // 所以只报总数：元素总数减去真正成行的那些。
+    skipped: useArrayRows ? selected.elementCount - selected.arrayStarts.length : selected.skipped,
+    skippedSamples: useArrayRows ? [] : selected.skippedSamples,
   };
 }
 
@@ -1622,24 +1727,46 @@ function isIndexedJsonObjectData() {
   return dataKind === "JSONL" || dataKind === "JSON";
 }
 
+// JSON 路径固定按 UTF-8 解码：字节级扫描在 GB18030 下不安全（双字节汉字的第二
+// 字节可能落在 `\` `[` `{` 上，会被当成结构字符）。所以解码失败就等同于编码不对，
+// 但 TextDecoder 抛的是引擎自带的英文串，对使用者没有可操作性，这里换成人话。
+function decodeJsonUtf8(bytes) {
+  try {
+    return JSON_UTF8_DECODER.decode(bytes);
+  } catch (error) {
+    const encodingError = new Error("JSON 仅支持 UTF-8 编码；当前文件不是有效的 UTF-8，请先转码后重试");
+    encodingError.jsonEncoding = true;
+    throw encodingError;
+  }
+}
+
 async function readJsonlObject(rowIndex) {
   const start = jsonlRowStarts[rowIndex];
   const end = jsonlRowEnds[rowIndex];
   const text = dataKind === "JSON"
-    ? JSON_UTF8_DECODER.decode(new Uint8Array(await sourceFile.slice(start, end).arrayBuffer()))
+    ? decodeJsonUtf8(new Uint8Array(await sourceFile.slice(start, end).arrayBuffer()))
     : await decodeFileRange(start, end);
-  const value = JSON.parse(text);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`第 ${rowIndex + 1} 行不是 JSON object`);
+  return assertIndexedJsonRecord(JSON.parse(text), rowIndex);
+}
+
+function assertIndexedJsonRecord(value, rowIndex) {
+  if (jsonRecordShape === "array") {
+    if (!Array.isArray(value)) throw new Error(`第 ${rowIndex + 1} 项不是 JSON 数组`);
+    return value;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`第 ${rowIndex + 1} ${dataKind === "JSON" ? "项" : "行"}不是 JSON object`);
+  }
   return value;
 }
 
 function parseJsonlObjectFromBuffer(rowIndex, bytes, bufferStart) {
   const start = jsonlRowStarts[rowIndex] - bufferStart;
   const end = jsonlRowEnds[rowIndex] - bufferStart;
-  const decoder = dataKind === "JSON" ? JSON_UTF8_DECODER : sourceDecoder;
-  const value = JSON.parse(decoder.decode(bytes.subarray(start, end)));
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`第 ${rowIndex + 1} 行不是 JSON object`);
-  return value;
+  const text = dataKind === "JSON"
+    ? decodeJsonUtf8(bytes.subarray(start, end))
+    : sourceDecoder.decode(bytes.subarray(start, end));
+  return assertIndexedJsonRecord(JSON.parse(text), rowIndex);
 }
 
 // 全表扫描不需要先去重排序，直接顺序成批，省掉一次 Set + sort。
@@ -1663,9 +1790,17 @@ function buildJsonlReadBatches() {
   return buildSequentialBatches();
 }
 
+// 数组行的第一条全是非空字符串时，把它当表头——和 CSV 的口径一致。
+// 只有一行时不能这么干，否则表里一行数据都不剩。
+function resolveJsonArrayHeaderNames(firstRow) {
+  if (rowCount < 2 || !Array.isArray(firstRow) || !firstRow.length) return null;
+  return firstRow.every((value) => typeof value === "string" && value.trim()) ? firstRow.map(String) : null;
+}
+
 async function collectIndexedJsonHeaders(progressStart, progressLabel) {
   const keyIndexes = new Map();
   rawHeaders = [];
+  let firstRow = null;
   let lastRowProgressAt = 0;
   for (const batch of buildJsonlReadBatches()) {
     const bytes = new Uint8Array(await sourceFile.slice(batch.start, batch.end).arrayBuffer());
@@ -1674,9 +1809,14 @@ async function collectIndexedJsonHeaders(progressStart, progressLabel) {
       try {
         value = parseJsonlObjectFromBuffer(rowIndex, bytes, batch.start);
       } catch (error) {
+        // 编码不对是整份文件的问题，不是某一条记录的问题，别把它包成"第 N 项解析失败"
+        if (error?.jsonEncoding) throw error;
         const position = dataKind === "JSON" ? `第 ${rowIndex + 1} 项` : `第 ${rowIndex + 1} 行`;
         throw new Error(`${position} JSON 解析失败：${error.message}`);
       }
+      if (rowIndex === 0) firstRow = value;
+      // 数组行的 Object.keys 正好是 "0"/"1"/...，与按下标取值的 rawHeaders 一致，
+      // 所以这段并集逻辑对两种形状通用，取到的是最大列宽。
       for (const key of Object.keys(value)) {
         if (!keyIndexes.has(key)) {
           keyIndexes.set(key, keyIndexes.size);
@@ -1696,7 +1836,14 @@ async function collectIndexedJsonHeaders(progressStart, progressLabel) {
     }
   }
   sourceColumnCount = rawHeaders.length;
-  headers = normalizeHeaders(rawHeaders, sourceColumnCount);
+  if (jsonRecordShape !== "array") {
+    headers = normalizeHeaders(rawHeaders, sourceColumnCount);
+    return false;
+  }
+  // 数组行按下标取值，rawHeaders 必须保持 "0"/"1"/…；展示名另算。
+  const headerNames = resolveJsonArrayHeaderNames(firstRow);
+  headers = normalizeHeaders(headerNames || [], sourceColumnCount);
+  return Boolean(headerNames);
 }
 
 async function loadIndexedJsonl(file, options) {
@@ -1718,16 +1865,18 @@ async function loadIndexedJsonl(file, options) {
   return { issues };
 }
 
-async function loadIndexedJson(file) {
+async function loadIndexedJson(file, options = {}) {
   setSourceEncoding("utf-8", "UTF-8");
   dataKind = "JSON";
+  jsonRecordShape = "object";
   rowCount = 0;
   const issues = createIssues();
   const reportProgress = createProgressReporter(file, "JSON", 0.48);
-  const indexed = await scanJsonObjectArrayOffsets(file, reportProgress);
+  const indexed = await scanJsonObjectArrayOffsets(file, reportProgress, { recordsPath: options.recordsPath });
   jsonlRowStarts = indexed.starts;
   jsonlRowEnds = indexed.ends;
   rowCount = jsonlRowStarts.length;
+  jsonRecordShape = indexed.shape;
   delimiter = indexed.path;
   // rowNumber 留 -1：被跳过的元素没有对应的表格行，填源序号会被编辑后的
   // issue 重算按行号误伤。位置写在 detail 里。
@@ -1741,9 +1890,22 @@ async function loadIndexedJson(file) {
       "",
     ));
   }
-  await collectIndexedJsonHeaders(0.48, "建立 JSON 列索引");
+  if (indexed.shape === "array" && indexed.skipped) {
+    // 数组行模式下逐条列举意义不大（被跳过的多半是混进来的对象），只报总数
+    addIssue(issues, "inconsistentRows", buildIssue(
+      "非数组元素已跳过", -1, -1, "",
+      `记录数组里有 ${indexed.skipped.toLocaleString()} 个元素不是数组，不能作为一行`, "",
+    ));
+  }
+  const headerRowConsumed = await collectIndexedJsonHeaders(0.48, "建立 JSON 列索引");
+  if (headerRowConsumed) {
+    // 首行被当成表头，就不能再作为数据行出现
+    jsonlRowStarts = jsonlRowStarts.subarray(1);
+    jsonlRowEnds = jsonlRowEnds.subarray(1);
+    rowCount = jsonlRowStarts.length;
+  }
   self.postMessage({ type: "progress", progress: 0.94, stage: `索引完成 JSON · ${rowCount.toLocaleString()} 行` });
-  return { issues, skippedElements: indexed.skipped };
+  return { issues, skippedElements: indexed.skipped, recordsPath: indexed.path };
 }
 
 function getCsvRowByteRange(rowIndex) {
