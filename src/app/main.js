@@ -551,6 +551,7 @@ els.columnConditionOperatorSelect.addEventListener("change", () => {
     updateColumnConditionFilter(state.columnFilterMenu.columnIndex);
   }
 });
+els.columnConditionValueInput.addEventListener("paste", normalizePastedConditionList);
 els.columnConditionValueInput.addEventListener("input", () => {
   const type = els.columnConditionOperatorSelect.value;
   updateColumnConditionFilter(state.columnFilterMenu.columnIndex, {

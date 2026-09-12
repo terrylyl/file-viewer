@@ -600,6 +600,25 @@ test("large column filters avoid repeated full-table work", () => {
   );
 });
 
+test("column filters can keep an explicit list of values", () => {
+  assert.match(html, /<option value="in-list">等于任一<\/option>/, "missing in-list operator");
+  assert.match(html, /<option value="not-in-list">不等于任一<\/option>/, "missing not-in-list operator");
+  assert.match(html, /function tokenizeConditionListInput\(/, "list input needs its own tokenizer");
+  // 单行 input 会把换行吞掉且不补分隔符，粘一列值会粘成一个垃圾值
+  assert.match(html, /function normalizePastedConditionList\(/, "pasting a column must survive the single-line input");
+  assert.match(
+    html,
+    /els\.columnConditionValueInput\.addEventListener\("paste",\s*normalizePastedConditionList\)/,
+    "paste normalizer must be wired to the condition value input",
+  );
+  // 复用 tokenizeListCellValue 会把 2024/01/02 这类值按 `/` 切碎
+  assert.doesNotMatch(
+    html,
+    /function tokenizeConditionListInput\([\s\S]{0,220}?\\\//,
+    "condition list input must not split on / or |",
+  );
+});
+
 test("advanced column filter controls fit inside the popover", () => {
   assert.match(html, /id="columnConditionOperatorSelect"/, "missing condition operator select");
   assert.match(html, /id="columnConditionValueInput"/, "missing condition value input");

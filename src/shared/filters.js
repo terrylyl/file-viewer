@@ -27,6 +27,11 @@ function normalizeColumnFilterCondition(condition) {
     const value = String(condition.value ?? "").trim();
     return value ? { type, value } : null;
   }
+  if (type === "in-list" || type === "not-in-list") {
+    const value = String(condition.value ?? "");
+    // 一个都切不出来（只填了分隔符或空白）就当没设条件，与其它文本条件口径一致
+    return tokenizeConditionListInput(value).length ? { type, value } : null;
+  }
   if (type === "list-token-count-gte" || type === "distinct-list-token-count-gte") {
     const rawValue = condition.value ?? condition.min;
     if (String(rawValue ?? "").trim() === "") return null;
@@ -54,6 +59,16 @@ function tokenizeListCellValue(value) {
 
 function normalizeForConditionText(value) {
   return String(value == null ? "" : value).toLocaleLowerCase();
+}
+
+// 「等于任一」切的是使用者输入的一串值，不是单元格里的列表内容，所以不复用
+// tokenizeListCellValue：那边把 `/` 和 `|` 也当分隔符，会切碎 2024/01/02 这类
+// 日期和路径。这里只认逗号、分号、换行和 Tab——从表格里复制一列粘过来正好是这些。
+function tokenizeConditionListInput(value) {
+  return String(value == null ? "" : value)
+    .split(/[,，;；\t\r\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function compareNumberCondition(cellValue, condition) {
@@ -89,6 +104,14 @@ function evaluateColumnFilterCondition(value, condition) {
     } catch {
       return false;
     }
+  }
+  if (normalized.type === "in-list" || normalized.type === "not-in-list") {
+    // 整值相等（去首尾空白），不是子串：`ab` 不应该把 `abc` 带进来。
+    // 与 contains 一样不区分大小写。
+    const needle = normalizeForConditionText(text.trim());
+    const hit = tokenizeConditionListInput(normalized.value)
+      .some((item) => normalizeForConditionText(item) === needle);
+    return normalized.type === "in-list" ? hit : !hit;
   }
   if (normalized.type === "list-token-count-gte" || normalized.type === "distinct-list-token-count-gte") {
     const tokens = tokenizeListCellValue(value);

@@ -158,3 +158,25 @@ test("row windows apply after exclusions and sorting", () => {
   assert.deepEqual(first.viewIndices, [3, 2]);
   assert.deepEqual(range.viewIndices, [1, 2]);
 });
+
+test("in-list filter reaches the query worker end to end", () => {
+  const rows = [["a"], ["ab"], ["abc"], ["b"], ["bc"]];
+  const filters = [
+    { columnIndex: 0, mode: "all", values: [], condition: { type: "in-list", value: "ab, bc" } },
+  ];
+
+  const result = runWorkerQuery(rows, { filters });
+  assert.deepEqual([...result.viewIndices], [1, 4], "只留下 ab 和 bc");
+
+  const inverted = runWorkerQuery(rows, {
+    filters: [{ columnIndex: 0, mode: "all", values: [], condition: { type: "not-in-list", value: "ab, bc" } }],
+  });
+  assert.deepEqual([...inverted.viewIndices], [0, 2, 3]);
+
+  // Worker 与主线程共用 src/shared/filters.js，口径必须一致
+  const core = loadQueryCore();
+  assert.deepEqual(
+    rows.map((row) => core.rowPassesColumnFilters(row, filters)),
+    [false, true, false, false, true],
+  );
+});

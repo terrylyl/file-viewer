@@ -199,3 +199,45 @@ test("Excel helpers trim six-figure and million-row inflated worksheet ranges", 
     assert.equal(sheet["!ref"], "A1:B10");
   }
 });
+
+test("shared filters match a whole value against a pasted list, not a substring", () => {
+  const core = loadSharedCore("../src/shared/filters.js");
+  const inList = (value, list) => core.evaluateColumnFilterCondition(value, { type: "in-list", value: list });
+
+  // 用户场景：列里有 a / ab / abc / b / bc，只要 ab 和 bc
+  const column = ["a", "ab", "abc", "b", "bc"];
+  assert.deepEqual(column.filter((value) => inList(value, "ab, bc")), ["ab", "bc"]);
+  // contains 做不到这件事，正是这个条件存在的理由
+  assert.deepEqual(
+    column.filter((value) => core.evaluateColumnFilterCondition(value, { type: "contains", value: "ab" })),
+    ["ab", "abc"],
+  );
+
+  // 分隔符：逗号（含全角）、分号（含全角）、换行、Tab 都算
+  assert.deepEqual(column.filter((value) => inList(value, "ab；bc")), ["ab", "bc"]);
+  assert.deepEqual(column.filter((value) => inList(value, "ab\nbc")), ["ab", "bc"]);
+  assert.deepEqual(column.filter((value) => inList(value, "ab\tbc")), ["ab", "bc"]);
+  assert.deepEqual(column.filter((value) => inList(value, " ab , bc ")), ["ab", "bc"], "逐项去首尾空白");
+
+  // `/` 不能当分隔符，否则日期和路径会被切碎
+  assert.equal(inList("2024/01/02", "2024/01/02, 2024/01/03"), true);
+  assert.equal(inList("2024/01/04", "2024/01/02, 2024/01/03"), false);
+  // `|` 同理
+  assert.equal(inList("a|b", "a|b"), true);
+
+  // 与 contains 口径一致：不区分大小写；单元格首尾空白不影响比对
+  assert.equal(inList("AB", "ab"), true);
+  assert.equal(inList("  ab  ", "ab"), true);
+
+  // 取反
+  assert.deepEqual(
+    column.filter((value) => core.evaluateColumnFilterCondition(value, { type: "not-in-list", value: "ab, bc" })),
+    ["a", "abc", "b"],
+  );
+
+  // 切不出任何值时当作没设条件，不能把整列筛空
+  for (const empty of ["", "   ", ",,;", "\n"]) {
+    assert.equal(core.normalizeColumnFilterCondition({ type: "in-list", value: empty }), null, JSON.stringify(empty));
+    assert.equal(inList("anything", empty), true, JSON.stringify(empty));
+  }
+});
