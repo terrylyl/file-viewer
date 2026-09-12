@@ -27,7 +27,7 @@ function normalizeColumnFilterCondition(condition) {
     const value = String(condition.value ?? "").trim();
     return value ? { type, value } : null;
   }
-  if (type === "in-list" || type === "not-in-list") {
+  if (["in-list", "not-in-list", "contains-any", "not-contains-any"].includes(type)) {
     const value = String(condition.value ?? "");
     // 一个都切不出来（只填了分隔符或空白）就当没设条件，与其它文本条件口径一致
     return tokenizeConditionListInput(value).length ? { type, value } : null;
@@ -112,6 +112,13 @@ function evaluateColumnFilterCondition(value, condition) {
     const hit = tokenizeConditionListInput(normalized.value)
       .some((item) => normalizeForConditionText(item) === needle);
     return normalized.type === "in-list" ? hit : !hit;
+  }
+  if (normalized.type === "contains-any" || normalized.type === "not-contains-any") {
+    // 子串命中任意一项即可。单元格不做 trim，与单值的 contains 保持一致。
+    const haystack = normalizeForConditionText(text);
+    const hit = tokenizeConditionListInput(normalized.value)
+      .some((item) => haystack.includes(normalizeForConditionText(item)));
+    return normalized.type === "contains-any" ? hit : !hit;
   }
   if (normalized.type === "list-token-count-gte" || normalized.type === "distinct-list-token-count-gte") {
     const tokens = tokenizeListCellValue(value);

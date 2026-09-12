@@ -138,13 +138,18 @@ function hasColumnFilterCondition(filter) {
   return Boolean(normalizeColumnFilterCondition(filter?.condition));
 }
 
+// 「等于任一 / 不等于任一 / 包含任一 / 不包含任一」共用同一种输入：一串候选值。
+function isColumnFilterListConditionType(type) {
+  return type === "in-list" || type === "not-in-list" || type === "contains-any" || type === "not-contains-any";
+}
+
 function columnFilterConditionNeedsValue(type) {
   return type !== "" && type !== "empty" && type !== "non-empty" && type !== "duplicate";
 }
 
 function getColumnFilterConditionValueLabel(type) {
   if (type === "contains" || type === "not-contains") return "匹配文本";
-  if (type === "in-list" || type === "not-in-list") return "值列表";
+  if (isColumnFilterListConditionType(type)) return "值列表";
   if (type === "regex") return "正则表达式";
   if (type === "profile-invalid") return "目标类型";
   if (type === "list-token-count-gte" || type === "distinct-list-token-count-gte") return "元素数阈值";
@@ -154,7 +159,7 @@ function getColumnFilterConditionValueLabel(type) {
 
 function getColumnFilterConditionValuePlaceholder(type) {
   if (type === "contains" || type === "not-contains") return "输入要匹配的文本";
-  if (type === "in-list" || type === "not-in-list") return "ab, bc（逗号、分号、换行分隔）";
+  if (isColumnFilterListConditionType(type)) return "ab, bc（逗号、分号、换行分隔）";
   if (type === "regex") return "例如 ^AB-\\d+$";
   if (type === "profile-invalid") return "number / date / text";
   if (type.startsWith("number-")) return "输入数字";
@@ -169,6 +174,7 @@ function getColumnFilterConditionHint(type) {
   if (type === "profile-invalid") return "保留无法按列画像主要类型解析的非空单元格。";
   if (type === "contains" || type === "not-contains") return "文本条件默认不区分大小写。";
   if (type === "in-list" || type === "not-in-list") return "按整个值精确比对，不是子串；不区分大小写。可直接粘贴一列值，逗号、分号、换行或 Tab 分隔均可。";
+  if (type === "contains-any" || type === "not-contains-any") return "只要命中其中任意一项子串即算匹配；不区分大小写。可直接粘贴一列值，逗号、分号、换行或 Tab 分隔均可。";
   if (type === "regex") return "输入 JavaScript 正则表达式；表达式无效时不会匹配行。";
   if (type === "list-token-count-gte" || type === "distinct-list-token-count-gte") return "自动识别 `[a,b,c]`、`a,b,c`、`e,f` 等列表值；无分隔符文本按单个元素处理。";
   if (type.startsWith("number-")) return "仅保留能按数字解析并满足比较条件的单元格。";
@@ -180,7 +186,7 @@ function getColumnFilterConditionHint(type) {
 // 只对列表类条件生效，别的条件保持原生粘贴行为。
 function normalizePastedConditionList(event) {
   const type = els.columnConditionOperatorSelect.value;
-  if (type !== "in-list" && type !== "not-in-list") return;
+  if (!isColumnFilterListConditionType(type)) return;
   const pasted = event.clipboardData?.getData("text/plain") || "";
   if (!/[\r\n\t]/.test(pasted)) return;
   event.preventDefault();
@@ -202,9 +208,9 @@ function getColumnFilterConditionLabel(condition) {
   if (normalized.type === "profile-invalid") return "画像异常值";
   if (normalized.type === "contains") return `包含“${normalized.value}”`;
   if (normalized.type === "not-contains") return `不包含“${normalized.value}”`;
-  if (normalized.type === "in-list" || normalized.type === "not-in-list") {
+  if (isColumnFilterListConditionType(normalized.type)) {
     const items = tokenizeConditionListInput(normalized.value);
-    const prefix = normalized.type === "in-list" ? "等于" : "不等于";
+    const prefix = { "in-list": "等于", "not-in-list": "不等于", "contains-any": "包含", "not-contains-any": "不包含" }[normalized.type];
     // 胶囊条和摘要都用这个标签，值一多会把一行撑爆，所以只列前两个再带总数
     const shown = items.slice(0, 2).map((item) => `“${item}”`).join("、");
     return items.length > 2 ? `${prefix} ${shown} 等 ${items.length} 个值` : `${prefix} ${shown}`;

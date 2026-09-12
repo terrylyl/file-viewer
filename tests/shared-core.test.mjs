@@ -241,3 +241,33 @@ test("shared filters match a whole value against a pasted list, not a substring"
     assert.equal(inList("anything", empty), true, JSON.stringify(empty));
   }
 });
+
+test("shared filters match any of several substrings without a regex", () => {
+  const core = loadSharedCore("../src/shared/filters.js");
+  const any = (value, list) => core.evaluateColumnFilterCondition(value, { type: "contains-any", value: list });
+  const none = (value, list) => core.evaluateColumnFilterCondition(value, { type: "not-contains-any", value: list });
+
+  const column = ["a", "ab", "abc", "b", "bc"];
+  // 「等于任一」要的是整值，「包含任一」要的是子串——同一份输入，两种答案
+  assert.deepEqual(column.filter((value) => any(value, "ab, bc")), ["ab", "abc", "bc"]);
+  assert.deepEqual(
+    column.filter((value) => core.evaluateColumnFilterCondition(value, { type: "in-list", value: "ab, bc" })),
+    ["ab", "bc"],
+  );
+  assert.deepEqual(column.filter((value) => none(value, "ab, bc")), ["a", "b"]);
+
+  // 与单值 contains 一致：不区分大小写，单元格不做 trim 也不影响子串判断
+  assert.equal(any("XYZ-AB-1", "ab"), true);
+  assert.equal(any("  padded  ", "padded"), true);
+  // 空单元格不含任何子串，所以「不包含任一」会保留它，与 not-contains 口径相同
+  assert.equal(none("", "ab"), true);
+  assert.equal(core.evaluateColumnFilterCondition("", { type: "not-contains", value: "ab" }), true);
+
+  // 分隔符与空输入的处理和「等于任一」共用同一套
+  assert.deepEqual(column.filter((value) => any(value, "ab；bc")), ["ab", "abc", "bc"]);
+  assert.equal(any("2024/01/02", "2024/01/02"), true, "`/` 不能当分隔符");
+  for (const empty of ["", "   ", ",,;"]) {
+    assert.equal(core.normalizeColumnFilterCondition({ type: "contains-any", value: empty }), null);
+    assert.equal(any("anything", empty), true);
+  }
+});

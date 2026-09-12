@@ -603,6 +603,10 @@ test("large column filters avoid repeated full-table work", () => {
 test("column filters can keep an explicit list of values", () => {
   assert.match(html, /<option value="in-list">等于任一<\/option>/, "missing in-list operator");
   assert.match(html, /<option value="not-in-list">不等于任一<\/option>/, "missing not-in-list operator");
+  assert.match(html, /<option value="contains-any">包含任一<\/option>/, "missing contains-any operator");
+  assert.match(html, /<option value="not-contains-any">不包含任一<\/option>/, "missing not-contains-any operator");
+  // 四个条件共用同一种输入形态，判定集中在一处，避免各处漏掉新类型
+  assert.match(html, /function isColumnFilterListConditionType\(/, "list condition types should be decided in one place");
   assert.match(html, /function tokenizeConditionListInput\(/, "list input needs its own tokenizer");
   // 单行 input 会把换行吞掉且不补分隔符，粘一列值会粘成一个垃圾值
   assert.match(html, /function normalizePastedConditionList\(/, "pasting a column must survive the single-line input");

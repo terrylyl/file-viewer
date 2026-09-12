@@ -180,3 +180,24 @@ test("in-list filter reaches the query worker end to end", () => {
     [false, true, false, false, true],
   );
 });
+
+test("contains-any filter reaches the query worker end to end", () => {
+  const rows = [["a"], ["ab"], ["abc"], ["b"], ["bc"]];
+  const filters = [
+    { columnIndex: 0, mode: "all", values: [], condition: { type: "contains-any", value: "ab, bc" } },
+  ];
+
+  assert.deepEqual([...runWorkerQuery(rows, { filters }).viewIndices], [1, 2, 4], "ab / abc / bc 都含其一");
+  assert.deepEqual(
+    [...runWorkerQuery(rows, {
+      filters: [{ columnIndex: 0, mode: "all", values: [], condition: { type: "not-contains-any", value: "ab, bc" } }],
+    }).viewIndices],
+    [0, 3],
+  );
+
+  const core = loadQueryCore();
+  assert.deepEqual(
+    rows.map((row) => core.rowPassesColumnFilters(row, filters)),
+    [false, true, true, false, true],
+  );
+});

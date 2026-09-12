@@ -7,6 +7,7 @@ All notable user-facing changes are documented here.
 ### Added
 
 - 列筛选条件新增「等于任一 / 不等于任一」：按**整个值**精确比对一组候选值，填 `ab, bc` 即可只保留 `ab` 和 `bc`。此前要达到同样效果，只能先「取消当前值」把默认全选清空、再逐个搜索勾选（`ab`、`bc` 无公共子串，`包含文本` 会把 `abc` 一起带上，只剩手写正则 `^(ab|bc)# Changelog
+- 列筛选条件再补一对「包含任一 / 不包含任一」：同样是一串候选值，但按**子串**命中任意一项。和上面那对配成一组——「我要这几个确切的值」和「我要含有这几个片段之一的行」，都不用再写正则。四者共用同一套分词、粘贴处理和标签。
 
 All notable user-facing changes are documented here.
 
