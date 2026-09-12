@@ -694,8 +694,19 @@ test("table rows are stored behind a chunked array facade", () => {
 
 test("large text files use a streamed offset index over the original File", () => {
   assert.match(html, /LARGE_TEXT_FILE_THRESHOLD\s*=\s*24 \* 1024 \* 1024/, "rich-text CSVs should switch to the streamed path at 24 MiB");
-  assert.match(html, /LARGE_TEXT_FILE_MAX_BYTES\s*=\s*500 \* 1024 \* 1024/, "large-file capacity should be 500 MiB");
+  assert.match(html, /LARGE_TEXT_FILE_MAX_BYTES\s*=\s*2 \* 1024 \* 1024 \* 1024/, "large-file capacity should be 2 GiB");
   assert.match(html, /LARGE_OBJECT_ARRAY_FILE_MAX_BYTES\s*=\s*1024 \* 1024 \* 1024/, "object-array files index per record, so they get a 1 GiB cap");
+  // 偏移量存在 Uint32Array 里，任何上限都必须留在 4 GiB 以内，否则静默回绕
+  for (const match of html.matchAll(/LARGE_(?:TEXT_FILE|OBJECT_ARRAY_FILE)_MAX_BYTES\s*=\s*([^;]+);/g)) {
+    assert.ok(
+      Function(`"use strict";return (${match[1]})`)() <= 4 * 1024 * 1024 * 1024,
+      `byte-offset index is Uint32-based, so ${match[0]} must stay within 4 GiB`,
+    );
+  }
+  assert.match(html, /const LARGE_INDEX_CELL_WARNING_THRESHOLD = 120_000_000/, "cell count, not file size, is what bounds a CSV index");
+  assert.match(html, /function warnIfProjectedCellCountIsLarge\(/, "an oversized cell count warns before the scan instead of crashing the tab");
+  assert.match(html, /message\.type === "index-warning"/, "the main thread must surface the projection warning");
+  assert.doesNotMatch(html, /assertProjectedCellCountWithinBudget/, "the projection warns, it must not be a hard stop");
   assert.match(html, /function createLargeDataWorker\(\)/, "missing large data worker factory");
   assert.match(html, /id="large-data-worker-source"/, "large data worker must be embedded in the single HTML build");
   assert.match(html, /file\.stream\(\)\.getReader\(\)/, "large data parser should stream the input file");

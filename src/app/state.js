@@ -5,7 +5,11 @@ const EXCEL_SAFE_READ_MAX_BYTES = 80 * 1024 * 1024;
 const EXCEL_SHARED_STRINGS_MAX_BYTES = 120 * 1024 * 1024;
 const EXCEL_CELL_META_SCAN_MAX_CELLS = 200000;
 const LARGE_TEXT_FILE_THRESHOLD = 24 * 1024 * 1024;
-const LARGE_TEXT_FILE_MAX_BYTES = 500 * 1024 * 1024;
+// 字节偏移索引全部存在 Uint32Array 里，超过 4 GiB 的偏移会静默回绕成错误数据，
+// 所以任何上限都必须留在 4 GiB 以内——这是硬边界，不是保守取值。
+// 真正决定 CSV 能不能打开的是单元格数量而不是字节数（索引按 cell 建），
+// 那一道由 Worker 里的 LARGE_INDEX_MAX_CELLS 在扫描前估算拦截。
+const LARGE_TEXT_FILE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 // CSV 的偏移索引按 cell 建（约 18 字节/cell），窄表多行时内存随 cell 数增长，500 MiB 是它的实测上限。
 // JSON/JSONL 按记录建索引（8 字节/记录），同样字节数下索引小两个数量级，因此单独放宽。
 const LARGE_OBJECT_ARRAY_FILE_MAX_BYTES = 1024 * 1024 * 1024;

@@ -290,6 +290,11 @@ async function parseLargeTextFile(file, fileKind) {
       els.leftStatus.textContent = `${indexedLabel}已就绪：${message.result.rowCount.toLocaleString()} 行；当前仅缓存视口附近的数据`;
       return;
     }
+    if (message.type === "index-warning") {
+      els.emptyState.querySelector("span").textContent = `${file.name} · ${message.message}`;
+      showToast(message.message, { tone: "error", duration: 12000 });
+      return;
+    }
     if (message.type === "error") {
       failLargeLoad(message.message || "未知错误");
     }

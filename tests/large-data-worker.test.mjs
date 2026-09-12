@@ -1116,3 +1116,60 @@ test("large data worker points at an ambiguous file's records path control", asy
     { rowIndex: 0, row: ["2"] },
   ]);
 });
+
+test("large data worker warns about a huge projected cell count but still loads", async () => {
+  // 决定索引内存的是 cell 数而不是字节数，所以用同样"大"的两份文件对照：
+  // 窄表列多 → cell 多 → 警告；宽表列少但单元格长 → cell 少 → 一声不吭。
+  const narrowRow = `${Array.from({ length: 40 }, (_, i) => `v${i}`).join(",")}\n`;
+  const wideRow = `${"x".repeat(4000)},${"y".repeat(4000)}\n`;
+  const build = (row, header, bytes) => {
+    const body = row.repeat(Math.ceil((bytes - header.length) / row.length));
+    return createChunkedFile(header + body, [1 << 16], "big.csv");
+  };
+
+  const narrow = loadLargeWorker();
+  const narrowFile = build(narrowRow, `${Array.from({ length: 40 }, (_, i) => `c${i}`).join(",")}\n`, 1 << 20);
+  // 采样只看得到前 512 KiB，projected 按整份文件外推，这里把 size 撑到 3 GiB
+  Object.defineProperty(narrowFile, "size", { value: 3 * 1024 * 1024 * 1024 });
+  await narrow.context.self.onmessage({ data: {
+    kind: "load-large-file", file: narrowFile, fileKind: "CSV", encoding: "utf-8",
+  } });
+  const warning = narrow.messages.find((message) => message.type === "index-warning");
+  assert.ok(warning, "超大 cell 数要给出警告");
+  assert.match(warning.message, /亿个单元格/);
+  assert.match(warning.message, /GB 内存/, "要给出估算出来的内存，不能只说超限");
+  assert.match(warning.message, /不是文件体积/, "要说清楚拆分的依据是行数而非体积");
+  assert.equal(narrow.messages.find((message) => message.type === "error"), undefined, "只警告，不拒绝");
+  assert.ok(narrow.messages.find((message) => message.type === "loaded"), "警告之后照常载入");
+
+  // 警告必须赶在扫描前发出：等扫完再说，该崩的早就崩了
+  const firstProgress = narrow.messages.findIndex((message) => message.type === "progress");
+  assert.ok(
+    firstProgress === -1 || narrow.messages.indexOf(warning) < firstProgress,
+    "警告要早于第一条扫描进度",
+  );
+
+  const wide = loadLargeWorker();
+  const wideFile = build(wideRow, "left,right\n", 1 << 20);
+  Object.defineProperty(wideFile, "size", { value: 3 * 1024 * 1024 * 1024 });
+  await wide.context.self.onmessage({ data: {
+    kind: "load-large-file", file: wideFile, fileKind: "CSV", encoding: "utf-8",
+  } });
+  assert.equal(
+    wide.messages.find((message) => message.type === "index-warning"),
+    undefined,
+    "同样 3 GiB，但单元格少，不该被字节数连坐",
+  );
+});
+
+test("small CSV files never trigger the cell projection warning", async () => {
+  const { context, messages } = loadLargeWorker();
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createFile("id,name\n1,Alice\n2,Bob"),
+    fileKind: "CSV",
+    encoding: "auto",
+  } });
+  assert.equal(messages.find((message) => message.type === "error"), undefined);
+  assert.equal(messages.find((message) => message.type === "loaded").result.rowCount, 2);
+});

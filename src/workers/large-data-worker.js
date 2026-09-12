@@ -8,6 +8,12 @@ const INDEX_PREVIEW_READ_CONCURRENCY = 16;
 const INDEX_READ_BATCH_BYTES = 8 * 1024 * 1024;
 const INDEX_PROGRESS_INTERVAL_MS = 150;
 const INDEX_UNIQUE_VALUE_LIMIT = 2000;
+// 2 GiB / 2.13 亿 cell 的窄表实测峰值 RSS 4.24 GB，约合每个 cell 20 字节——比稳态的
+// 9 字节高一倍多，差额来自 growable 数组翻倍扩容和收尾 slice 的临时拷贝。
+const MEASURED_INDEX_BYTES_PER_CELL = 20;
+// 按上面的实测比例，1.2 亿 cell 对应约 2.4 GB 峰值。超过这个量级就提醒一声，
+// 但不阻止——估算可能不准，该不该试由使用者决定。
+const LARGE_INDEX_CELL_WARNING_THRESHOLD = 120_000_000;
 const INDEX_UNIQUE_VALUE_MAX_CHARS = 2000;
 const ISSUE_SAMPLE_LIMIT = 1000;
 const ISSUE_SAMPLE_MAX_BYTES = 4096;
@@ -1223,6 +1229,36 @@ function detectDuplicateHeaderIssues(sourceHeaders) {
   ));
 }
 
+// CSV 的索引是按 cell 建的（starts 4B + ends 4B + flags 1B），所以决定内存的是
+// cell 总数，不是文件字节数：2 GiB / 12 列的窄表有 2.13 亿个 cell，实测峰值 4.2 GB，
+// 足以压垮标签页；同样 2 GiB 但只有几列长文本的表只要几十 MB。字节上限拦不住前者，
+// 所以在扫描开始前先用采样估一次。
+//
+// 这里只警告不拦截：估算来自前 512 KiB，可能不准，而真正打不开的形状（几十列的
+// 窄表）本来就少见。把判断交给使用者，读取过程中「取消读取」一直可用。
+function warnIfProjectedCellCountIsLarge(file, sample, csvDelimiter) {
+  if (!sample.byteLength || file.size <= sample.byteLength) return;
+  const delimiterByte = csvDelimiter.charCodeAt(0);
+  let separators = 0;
+  for (let index = 0; index < sample.byteLength; index += 1) {
+    const byte = sample[index];
+    // 引号内的分隔符会被多算，估算偏保守（偏大），这个方向是安全的
+    if (byte === delimiterByte || byte === BYTE_LINE_FEED) separators += 1;
+  }
+  if (!separators) return;
+  const projectedCells = Math.round(separators / sample.byteLength * file.size);
+  if (projectedCells <= LARGE_INDEX_CELL_WARNING_THRESHOLD) return;
+  self.postMessage({
+    type: "index-warning",
+    // 警告必须在扫描开始前发出：等扫完再说，该崩的早就崩了
+    message: `按前 ${Math.round(sample.byteLength / 1024)} KiB 估算，这份文件约有 `
+      + `${(projectedCells / 1e8).toFixed(1)} 亿个单元格，建立索引需要约 `
+      + `${(projectedCells * MEASURED_INDEX_BYTES_PER_CELL / 1073741824).toFixed(1)} GB 内存，`
+      + `可能超出标签页可用内存。占内存的是单元格数量而不是文件体积；`
+      + `如果中途无响应，可以「取消读取」后按行拆分再打开。`,
+  });
+}
+
 async function loadIndexedCsv(file, options) {
   const sample = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer());
   const encoding = chooseEncoding(sample, options.encoding);
@@ -1242,6 +1278,7 @@ async function loadIndexedCsv(file, options) {
   const headerIndex = options.headerRow > 0
     ? options.headerRow - 1
     : findCsvHeaderIndex(sampleCsvRecords(sampleText, delimiter, { ...sampleOptions, strict: true }));
+  warnIfProjectedCellCountIsLarge(file, sample, delimiter);
   const indexer = createCsvByteIndexer(file, delimiter.charCodeAt(0), reportProgress, headerIndex, {
     strict: Boolean(options.strict),
   });
