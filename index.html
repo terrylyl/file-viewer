@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-o8QN/oAJD0iC79S2uvapr0EMq7ctxlD/YabPrpuaI2I='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-hLJcsg6rieVjz+zCDY9fNTTMN3u7iitcjtfgaeL5atc='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -375,6 +375,29 @@
         flex: 1 1 auto;
       }
 
+      /* 桌面端搜索行不换行，常见的 1280–1920 宽度下都放不下全部控件。
+         原先行里唯一能收缩的是 pill（overflow: hidden 让 flex 最小宽度变成 0），
+         于是「已编辑 N 个 cell」在 1920 宽屏上也被压成 17px 的一条缝。
+         改由次要的选项组横向滚动吃掉缺口，搜索框和行统计保持完整。
+         移动端这组会换行、默认收起，不受影响。 */
+      @media (min-width: 981px) {
+        .search-input {
+          flex-shrink: 0;
+        }
+
+        /* 下拉框按最长的选项定宽，而选项就是列名：一个超长列名能把它撑到 800px+，
+           整行被推出屏幕。封顶后框内文字截断，展开的选项列表仍显示完整列名。 */
+        #searchColumnSelect {
+          max-width: 180px;
+        }
+
+        .search-options {
+          overflow-x: auto;
+          overscroll-behavior-x: contain;
+          scrollbar-width: thin;
+        }
+      }
+
       .command-row {
         flex-wrap: nowrap;
         overflow-x: auto;
@@ -531,10 +554,19 @@
         align-items: center;
         gap: 6px;
         min-width: 0;
+        /* 胶囊多了就在这里横向滚动。不设的话它会收缩到比内容还窄，
+           溢出的胶囊直接画在后面的「清除全部」上面 */
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: thin;
       }
 
       .filter-chip {
         flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 320px;
         height: 26px;
         padding: 0 8px;
         border-color: #c8ded9;
@@ -544,18 +576,36 @@
         font-size: 12px;
       }
 
+      /* 长标签截断成省略号，完整内容在 title 里；「×」单独一格，不会被截掉 */
+      .filter-chip-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .filter-chip-remove {
+        flex: 0 0 auto;
+      }
+
       .filter-chip:hover {
         border-color: #8fbdb4;
         background: #e0f2ee;
       }
 
       .pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
+        /* inline-block 而不是 inline-flex：text-overflow: ellipsis 只对块容器生效，
+           放在 flex 容器上文字会被硬切、没有省略号（详情面板里的长列名就是这样）。
+           pill 里只有纯文本，本来也用不到 flex 的对齐和 gap。 */
+        display: inline-block;
+        vertical-align: middle;
         min-height: 24px;
         max-width: 260px;
         padding: 0 8px;
+        line-height: 22px;
+        /* overflow: hidden 会让 flex 最小宽度退化为 0，不锁住就会被当成行里
+           唯一可收缩的项压成一条缝。宽度由 max-width 封顶，超出走省略号。 */
+        flex-shrink: 0;
         border: 1px solid var(--line);
         border-radius: 999px;
         background: var(--panel-2);
@@ -13642,8 +13692,17 @@ self.onmessage = (event) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "filter-chip";
-        button.textContent = `${label}  ×`;
+        // 文字和「×」分开放：标签太长要截断时，只能截文字，删除标记必须留着
+        const text = document.createElement("span");
+        text.className = "filter-chip-label";
+        text.textContent = label;
+        const remove = document.createElement("span");
+        remove.className = "filter-chip-remove";
+        remove.setAttribute("aria-hidden", "true");
+        remove.textContent = "×";
+        button.append(text, remove);
         button.title = `移除：${label}`;
+        button.setAttribute("aria-label", `移除：${label}`);
         button.addEventListener("click", onRemove);
         els.activeFilterChips.appendChild(button);
       }

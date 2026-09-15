@@ -202,6 +202,27 @@ test("JSON rows may be arrays or a single root object", () => {
   assert.match(html, /根对象作为单行/, "a lone root object should still open as one row");
 });
 
+test("pill text truncates instead of overflowing or collapsing to a sliver", () => {
+  // text-overflow: ellipsis 只对块容器生效；pill 回到 inline-flex 就会退化成硬切
+  assert.match(html, /\n\s*\.pill \{[^}]*display: inline-block;/, ".pill must be a block container so its ellipsis renders");
+  assert.doesNotMatch(html, /\n\s*\.pill \{[^}]*display: inline-flex;/, ".pill as a flex container loses its ellipsis");
+  // overflow: hidden 让 flex 最小宽度变成 0，不锁住就会在拥挤的行里被压成 17px
+  assert.match(html, /\n\s*\.pill \{[^}]*flex-shrink: 0;/, ".pill must not be the item that absorbs a crowded row");
+  // 桌面端搜索行放不下时由次要选项组横向滚动，搜索框不收缩
+  assert.match(
+    html,
+    /@media \(min-width: 981px\) \{\s*\.search-input \{\s*flex-shrink: 0;\s*\}[\s\S]*?\.search-options \{[^}]*overflow-x: auto;/,
+    "the desktop search row should scroll its secondary options instead of crushing pills",
+  );
+  // 搜索范围下拉按最长列名定宽，不封顶的话一个长列名就能把整行推出屏幕
+  assert.match(html, /#searchColumnSelect \{\s*max-width: 180px;/, "a long column name must not stretch the search scope select");
+  // 筛选胶囊：长文字截断，「×」单独成格，胶囊多了在容器里滚动而不是盖住「清除全部」
+  assert.match(html, /\.filter-chip-label \{[^}]*text-overflow: ellipsis;/, "long filter chip labels should truncate");
+  assert.match(html, /\.active-filter-chips \{[^}]*overflow-x: auto;/, "chips must scroll rather than paint over the clear-all button");
+  assert.match(html, /remove\.className = "filter-chip-remove"/, "the × must live outside the truncating label");
+  assert.doesNotMatch(html, /button\.textContent = `\$\{label\}  ×`/, "the × must not be part of the truncatable text");
+});
+
 test("skipped non-object JSON elements stay visible instead of vanishing", () => {
   assert.match(html, /function recordSkippedJsonElement\(/, "non-object elements should be recorded, not fail the load");
   assert.match(html, /"非对象元素已跳过"/, "skipped elements should raise a dataset issue");

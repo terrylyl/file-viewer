@@ -381,8 +381,17 @@ function appendActiveFilterChip(label, onRemove) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "filter-chip";
-  button.textContent = `${label}  ×`;
+  // 文字和「×」分开放：标签太长要截断时，只能截文字，删除标记必须留着
+  const text = document.createElement("span");
+  text.className = "filter-chip-label";
+  text.textContent = label;
+  const remove = document.createElement("span");
+  remove.className = "filter-chip-remove";
+  remove.setAttribute("aria-hidden", "true");
+  remove.textContent = "×";
+  button.append(text, remove);
   button.title = `移除：${label}`;
+  button.setAttribute("aria-label", `移除：${label}`);
   button.addEventListener("click", onRemove);
   els.activeFilterChips.appendChild(button);
 }
