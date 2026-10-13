@@ -271,3 +271,26 @@ test("shared filters match any of several substrings without a regex", () => {
     assert.equal(any("anything", empty), true);
   }
 });
+
+test("shared view query filters, searches, sorts and windows from one request", () => {
+  const core = loadSharedCore("../src/shared/filters.js");
+  const rows = [["b", "x"], ["a", "x"], ["c", "y"], ["a", ""], ["d", "x"]];
+  const getRow = (index) => rows[index];
+  const duplicates = (columnIndex) => core.findDuplicateColumnValues(rows.length, getRow, columnIndex);
+  const run = (request) => JSON.parse(JSON.stringify(core.runViewQuery(request, rows.length, getRow, duplicates)));
+
+  assert.deepEqual(run({ duplicateColumns: [0] }), { viewIndices: [1, 3], matchedRows: [] });
+  assert.deepEqual(
+    run({ query: "X", selectedColumn: 1, matchedOnly: true, hiddenRows: [4], sort: { column: 0, direction: "asc" } }),
+    { viewIndices: [1, 0], matchedRows: [0, 1] },
+  );
+  assert.deepEqual(run({ query: "X", selectedColumn: -1, caseSensitive: true }), { viewIndices: [0, 1, 2, 3, 4], matchedRows: [] });
+  assert.deepEqual(
+    run({ filters: [{ columnIndex: 1, mode: "exclude", values: ["y"] }], rowWindow: { mode: "range", start: 2, end: 3 } }),
+    { viewIndices: [1, 3], matchedRows: [] },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(core.listColumnUniqueValues(rows.length, getRow, 1))),
+    [{ value: "", count: 1 }, { value: "x", count: 3 }, { value: "y", count: 1 }],
+  );
+});

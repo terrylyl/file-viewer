@@ -217,7 +217,7 @@ test("RFC 4180 引号规则在非逗号分隔符下同样成立", () => {
     const parsed = core.parseCsvText(input, { delimiter });
     const label = JSON.stringify(delimiter);
 
-    assert.equal(core.detectDelimiter(input), delimiter, `${label} 应被探测到`);
+    assert.equal(core.detectCsvDelimiter(input), delimiter, `${label} 应被探测到`);
     assert.deepEqual(plain(parsed.headers), ["a", "b"], label);
     assert.deepEqual(plain(parsed.rows), [
       [`x${delimiter}y`, "2"],

@@ -1173,3 +1173,47 @@ test("small CSV files never trigger the cell projection warning", async () => {
   assert.equal(messages.find((message) => message.type === "error"), undefined);
   assert.equal(messages.find((message) => message.type === "loaded").result.rowCount, 2);
 });
+
+const DUPLICATE_QUERY = { query: "", caseSensitive: false, selectedColumn: -1, matchedOnly: false, filters: [], duplicateColumns: [0], hiddenRows: [], sort: { column: -1, direction: "none" }, rowWindow: { mode: "all" } };
+
+test("large data worker does not cache duplicate values from a cancelled scan", async () => {
+  const { context, messages } = loadLargeWorker();
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createFile("key,note\nrepeat,a\nunique,b\nrepeat,c"),
+    fileKind: "CSV",
+    encoding: "auto",
+  } });
+  // 第二条查询在第一条开始扫描之前就到了，第一条的重复值扫描一启动就被判为过期。
+  const cancelled = context.self.onmessage({ data: { kind: "query", token: 1, request: DUPLICATE_QUERY } });
+  const current = context.self.onmessage({ data: { kind: "query", token: 2, request: DUPLICATE_QUERY } });
+  await Promise.all([cancelled, current]);
+
+  const completed = messages.filter((message) => message.type === "query-complete");
+  assert.deepEqual(completed.map((message) => message.token), [2]);
+  assert.deepEqual([...completed[0].result.viewIndices], [0, 2]);
+});
+
+test("large data worker answers every column scan, including cancelled ones", async () => {
+  const { context, messages } = loadLargeWorker();
+  await context.self.onmessage({ data: {
+    kind: "load-large-file",
+    file: createFile("a,b\n1,x\n2,y"),
+    fileKind: "CSV",
+    encoding: "auto",
+  } });
+  const first = context.self.onmessage({ data: { kind: "unique-values", token: 1, columnIndex: 0 } });
+  const profile = context.self.onmessage({ data: { kind: "column-profile", token: 1, columnIndex: 0 } });
+  const second = context.self.onmessage({ data: { kind: "unique-values", token: 2, columnIndex: 1 } });
+  await Promise.all([first, profile, second]);
+
+  const replies = messages
+    .filter((message) => /^(unique-values|column-profile)-/.test(message.type))
+    .map((message) => [message.type, message.token, message.columnIndex]);
+  assert.deepEqual(replies, [
+    ["unique-values-cancelled", 1, 0],
+    // 列画像和唯一值统计各自判活，token 相同也互不取消。
+    ["column-profile-complete", 1, 0],
+    ["unique-values-complete", 2, 1],
+  ]);
+});

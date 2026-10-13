@@ -15,11 +15,20 @@ const sources = {
   sharedExportSplit: "src/shared/export-split.js",
   app: [
     "src/app/state.js",
+    "src/app/row-store.js",
+    "src/app/large-data.js",
     "src/app/file-io.js",
+    "src/app/xlsx-zip.js",
+    "src/app/dialogs.js",
     "src/app/filtering.js",
+    "src/app/view-query.js",
     "src/app/profile.js",
     "src/app/table.js",
+    "src/app/resize.js",
     "src/app/editing.js",
+    "src/app/recovery-draft.js",
+    "src/app/clipboard.js",
+    "src/app/content-preview.js",
     "src/app/columns.js",
     "src/app/import.js",
     "src/app/export.js",
@@ -86,7 +95,7 @@ const [
 const app = composeSource(sharedColumnProfile, sharedFilters, sharedIssues, sharedCsvUtils, sharedExcelUtils, sharedExportSplit, ...appSources);
 const csvWorkerSource = composeSource(sharedIssues, sharedCsvUtils, csvWorker);
 const queryWorker = composeSource(sharedColumnProfile, sharedFilters, queryWorkerSource);
-const largeDataWorker = composeSource(sharedColumnProfile, sharedFilters, sharedCsvUtils, largeDataWorkerSource);
+const largeDataWorker = composeSource(sharedColumnProfile, sharedFilters, sharedIssues, sharedCsvUtils, largeDataWorkerSource);
 
 const sheetJs = await readFile(sources.sheetJs, "utf8");
 const sheetJsHash = createHash("sha256").update(sheetJs).digest("hex");

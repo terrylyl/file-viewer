@@ -6,7 +6,7 @@
 
 - `index.template.html`：HTML 外壳，包含构建占位符。
 - `src/styles.css`：应用样式。
-- `src/app/main.js`：主线程应用逻辑、状态管理与界面交互。
+- `src/app/*.js`：主线程应用逻辑、状态管理与界面交互，按职责分文件（见 `docs/architecture.md`）。
 - `src/workers/*.js`：CSV/JSONL、查询、Excel 等 Worker 逻辑。
 - `index.html`：构建产物；通常不要手动修改，应改 `src/` 后重新构建。
 - `scripts/build-single-html.mjs`：将样式、主逻辑和 Worker 内联到 `index.html`。

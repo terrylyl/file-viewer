@@ -9,91 +9,19 @@ function getQueryRow(index) {
   return chunk ? chunk[index % queryChunkSize] || null : null;
 }
 
-function rowMatches(row, request, needle) {
-  if (!needle) return false;
-  const selectedColumn = Number(request.selectedColumn);
-  if (selectedColumn >= 0) {
-    return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
-  }
-  for (const cell of row) {
-    if (normalizeForSearch(cell, request.caseSensitive).includes(needle)) return true;
-  }
-  return false;
-}
-
 function getDuplicateValues(columnIndex) {
-  if (duplicateValueCache.has(columnIndex)) return duplicateValueCache.get(columnIndex);
-  const counts = new Map();
-  for (let index = 0; index < queryRowCount; index += 1) {
-    const row = getQueryRow(index);
-    if (!row) continue;
-    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-    if (!value.trim()) continue;
-    counts.set(value, (counts.get(value) || 0) + 1);
+  if (!duplicateValueCache.has(columnIndex)) {
+    duplicateValueCache.set(columnIndex, findDuplicateColumnValues(queryRowCount, getQueryRow, columnIndex));
   }
-  const duplicates = new Set();
-  for (const [value, count] of counts) {
-    if (count > 1) duplicates.add(value);
-  }
-  duplicateValueCache.set(columnIndex, duplicates);
-  return duplicates;
-}
-
-function rowPassesDuplicateFilters(row, duplicateFilters) {
-  for (const filter of duplicateFilters) {
-    const value = row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex]);
-    if (!filter.values.has(value)) return false;
-  }
-  return true;
+  return duplicateValueCache.get(columnIndex);
 }
 
 function runQuery(request) {
-  const query = String(request.query || "");
-  const needle = query ? normalizeForSearch(query, request.caseSensitive) : "";
-  const matchedOnly = Boolean(request.matchedOnly);
-  const hiddenRows = new Set(request.hiddenRows || []);
-  const filters = (request.filters || []).map((filter) => ({
-    ...filter,
-    valueSet: new Set(filter.values || []),
-  }));
-  const duplicateFilters = [...new Set(request.duplicateColumns || [])]
-    .map((columnIndex) => Number(columnIndex))
-    .filter((columnIndex) => Number.isInteger(columnIndex) && columnIndex >= 0)
-    .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
-  const viewIndices = [];
-  const matchedRows = [];
-
-  for (let index = 0; index < queryRowCount; index += 1) {
-    if (hiddenRows.has(index)) continue;
-    const row = getQueryRow(index);
-    if (!row) continue;
-    if (!rowPassesColumnFilters(row, filters)) continue;
-    if (!rowPassesDuplicateFilters(row, duplicateFilters)) continue;
-    const hit = needle ? rowMatches(row, request, needle) : false;
-    if (hit) matchedRows.push(index);
-    if (!needle || !matchedOnly || hit) viewIndices.push(index);
-  }
-
-  if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
-    const column = request.sort.column;
-    const direction = request.sort.direction === "asc" ? 1 : -1;
-    viewIndices.sort((a, b) => compareCells(getQueryRow(a)?.[column], getQueryRow(b)?.[column]) * direction);
-  }
-
-  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+  return runViewQuery(request, queryRowCount, getQueryRow, getDuplicateValues);
 }
 
 function computeUniqueValues(columnIndex) {
-  const counts = new Map();
-  for (let index = 0; index < queryRowCount; index += 1) {
-    const row = getQueryRow(index);
-    if (!row) continue;
-    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-    counts.set(value, (counts.get(value) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([value, count]) => ({ value, count }))
-    .sort((a, b) => compareCells(a.value, b.value));
+  return listColumnUniqueValues(queryRowCount, getQueryRow, columnIndex);
 }
 
 function computeColumnProfile(columnIndex) {

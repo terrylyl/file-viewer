@@ -15,7 +15,7 @@ file-viewer/
 │  ├─ build-single-html.mjs      # 将 src/ 内联生成 index.html
 │  └─ serve.mjs                  # 零依赖静态服务器
 ├─ src/
-│  ├─ app/main.js                # 主线程应用逻辑
+│  ├─ app/*.js                   # 主线程应用逻辑，按职责分文件
 │  ├─ shared/*.js                # 主线程和 Worker 共用的纯逻辑
 │  ├─ styles.css                 # 应用样式
 │  └─ workers/*.js               # CSV/JSONL、查询、大文件、Excel Worker

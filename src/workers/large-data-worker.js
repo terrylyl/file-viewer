@@ -79,8 +79,9 @@ let virtualColumns = new Map();
 let cellOverrides = new Map();
 let duplicateValueCache = new Map();
 let operationQueue = Promise.resolve();
-let latestQueryToken = 0;
-let latestScanToken = 0;
+// 每类可取消操作各自只认最新的一个 token：新查询取消旧查询，新的唯一值统计取消旧的唯一值统计。
+// 唯一值和列画像互不取消，否则打开列画像会让筛选菜单里正在进行的统计白跑。
+const latestTokens = { query: 0, "unique-values": 0, "column-profile": 0 };
 
 function setSourceEncoding(label, name) {
   sourceEncoding = label;
@@ -140,16 +141,6 @@ function createGrowableU8(initialCapacity = 1024) {
       return data.slice(0, length);
     },
   };
-}
-
-function normalizeHeaders(raw, columnCount) {
-  const used = new Map();
-  return Array.from({ length: columnCount }, (_, index) => {
-    const source = raw[index] == null || raw[index] === "" ? `Column ${index + 1}` : String(raw[index]);
-    const seen = used.get(source) || 0;
-    used.set(source, seen + 1);
-    return seen ? `${source} (${seen + 1})` : source;
-  });
 }
 
 // 采样是按固定字节数截的，很可能把一个多字节字符切成两半。
@@ -1218,17 +1209,6 @@ async function decodeCsvDescriptor(descriptor) {
   return normalizeDecodedCsvCell(text, descriptor.flags, true);
 }
 
-function detectDuplicateHeaderIssues(sourceHeaders) {
-  const groups = new Map();
-  sourceHeaders.forEach((value, index) => {
-    const key = value == null || value === "" ? `Column ${index + 1}` : String(value);
-    groups.set(key, [...(groups.get(key) || []), index]);
-  });
-  return [...groups.entries()].filter(([, indexes]) => indexes.length > 1).map(([columnName, columnIndexes]) => (
-    buildIssue("重复列名", 1, columnIndexes[0], columnName, `列名出现 ${columnIndexes.length} 次：${columnIndexes.map((index) => index + 1).join(", ")}`, columnName)
-  ));
-}
-
 // CSV 的索引是按 cell 建的（starts 4B + ends 4B + flags 1B），所以决定内存的是
 // cell 总数，不是文件字节数：2 GiB / 12 列的窄表有 2.13 亿个 cell，实测峰值 4.2 GB，
 // 足以压垮标签页；同样 2 GiB 但只有几列长文本的表只要几十 MB。字节上限拦不住前者，
@@ -2185,11 +2165,12 @@ async function getCell(rowIndex, columnIndex) {
   return { rowIndex, columnIndex, value: String(rows[0]?.row?.[columnIndex] ?? "") };
 }
 
-// scope 决定用哪个 token 判活："query" 跟随最新查询，"scan" 跟随最新的唯一值/列画像请求。
-// 两者都必须可取消，否则一次列筛选就会把整表扫描钉死在队列里。
+// scope 是 latestTokens 的键，决定用哪个 token 判活。
+// 全表扫描都必须可取消，否则一次列筛选就会把整表扫描钉死在队列里。
+// 返回 false 表示扫描中途被取消，调用方不能把半截结果当成完整结果发布或缓存。
 async function forEachIndexedRow(callback, token = null, scope = "query") {
   const batches = buildSequentialBatches();
-  const isStale = () => (scope === "scan" ? token !== latestScanToken : token !== latestQueryToken);
+  const isStale = () => token !== latestTokens[scope];
   let processed = 0;
   for (const batch of batches) {
     if (token != null && isStale()) return false;
@@ -2201,12 +2182,6 @@ async function forEachIndexedRow(callback, token = null, scope = "query") {
     }
   }
   return true;
-}
-
-function rowMatches(row, request, needle) {
-  const selectedColumn = Number(request.selectedColumn);
-  if (selectedColumn >= 0) return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
-  return row.some((cell) => normalizeForSearch(cell || "", request.caseSensitive).includes(needle));
 }
 
 function fingerprintValue(value) {
@@ -2224,13 +2199,14 @@ function fingerprintValue(value) {
 async function getDuplicateValues(columnIndex, token = null) {
   if (duplicateValueCache.has(columnIndex)) return duplicateValueCache.get(columnIndex);
   const counts = new Map();
-  await forEachIndexedRow((row) => {
+  const completed = await forEachIndexedRow((row) => {
     const value = String(row[columnIndex] ?? "");
     if (value.trim()) {
       const fingerprint = fingerprintValue(value);
       counts.set(fingerprint, (counts.get(fingerprint) || 0) + 1);
     }
   }, token);
+  if (!completed) return null;
   const values = new Set([...counts].filter(([, count]) => count > 1).map(([value]) => value));
   duplicateValueCache.set(columnIndex, values);
   return values;
@@ -2254,19 +2230,23 @@ async function runQuery(request, token) {
   const hiddenRows = new Set(request.hiddenRows || []);
   const filters = (request.filters || []).map((filter) => ({ ...filter, valueSet: new Set(filter.values || []) }));
   const duplicateFilters = [];
-  for (const columnIndex of new Set(request.duplicateColumns || [])) duplicateFilters.push({ columnIndex: Number(columnIndex), values: await getDuplicateValues(Number(columnIndex), token) });
+  for (const columnIndex of new Set(request.duplicateColumns || [])) {
+    const values = await getDuplicateValues(Number(columnIndex), token);
+    if (!values) return null;
+    duplicateFilters.push({ columnIndex: Number(columnIndex), values });
+  }
   const view = [];
   const matches = [];
   const sortValues = request.sort?.column >= 0 && request.sort?.direction !== "none" ? new Map() : null;
   const completed = await forEachIndexedRow((row, index) => {
     if (hiddenRows.has(index) || !rowPassesColumnFilters(row, filters)) return;
     if (duplicateFilters.some((filter) => !filter.values.has(fingerprintValue(row[filter.columnIndex] ?? "")))) return;
-    const hit = needle ? rowMatches(row, request, needle) : false;
+    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
     if (hit) matches.push(index);
     if (!needle || !request.matchedOnly || hit) view.push(index);
     if (sortValues) sortValues.set(index, row[request.sort.column] ?? "");
   }, token);
-  if (!completed || token !== latestQueryToken) return null;
+  if (!completed || token !== latestTokens.query) return null;
   if (sortValues) {
     const direction = request.sort.direction === "asc" ? 1 : -1;
     view.sort((a, b) => compareCells(sortValues.get(a), sortValues.get(b)) * direction);
@@ -2329,7 +2309,7 @@ async function computeUniqueValues(columnIndex, token) {
       return;
     }
     counts.set(value, (counts.get(value) || 0) + 1);
-  }, token, "scan");
+  }, token, "unique-values");
   if (!completed) return null;
   return {
     values: [...counts.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => compareCells(a.value, b.value)),
@@ -2342,7 +2322,7 @@ async function computeColumnProfile(columnIndex, token) {
   const completed = await forEachIndexedRow(
     (row, index) => values.set(index, String(row[columnIndex] ?? "").slice(0, INDEX_UNIQUE_VALUE_MAX_CHARS)),
     token,
-    "scan",
+    "column-profile",
   );
   if (!completed) return null;
   return buildColumnProfile(rowCount, (index) => values.get(index) ?? "");
@@ -2400,19 +2380,27 @@ async function handleMessage(event) {
       self.postMessage({ type: "columns-transformed", token: message.token });
       return;
     }
+    // 列扫描的每条路径（完成、取消、失败）都必须回一条消息，主线程靠它释放该列的 pending。
     if (message.kind === "unique-values") {
       const result = await computeUniqueValues(message.columnIndex, message.token);
-      if (!result) return;
-      self.postMessage({ type: "unique-values-complete", token: message.token, columnIndex: message.columnIndex, ...result });
+      self.postMessage(result
+        ? { type: "unique-values-complete", token: message.token, columnIndex: message.columnIndex, ...result }
+        : { type: "unique-values-cancelled", token: message.token, columnIndex: message.columnIndex });
       return;
     }
     if (message.kind === "column-profile") {
       const profile = await computeColumnProfile(message.columnIndex, message.token);
-      if (!profile) return;
-      self.postMessage({ type: "column-profile-complete", token: message.token, columnIndex: message.columnIndex, profile });
+      self.postMessage(profile
+        ? { type: "column-profile-complete", token: message.token, columnIndex: message.columnIndex, profile }
+        : { type: "column-profile-cancelled", token: message.token, columnIndex: message.columnIndex });
     }
   } catch (error) {
-    self.postMessage({ type: "error", token: message.token, message: error?.message || String(error) });
+    const text = error?.message || String(error);
+    if (message.kind === "unique-values" || message.kind === "column-profile") {
+      self.postMessage({ type: `${message.kind}-error`, token: message.token, columnIndex: message.columnIndex, message: text });
+      return;
+    }
+    self.postMessage({ type: "error", token: message.token, message: text });
   }
 }
 
@@ -2422,8 +2410,7 @@ const IMMEDIATE_MESSAGE_KINDS = new Set(["get-previews", "get-cell", "get-rows"]
 
 self.onmessage = (event) => {
   const kind = event.data?.kind;
-  if (kind === "query") latestQueryToken = event.data.token;
-  if (kind === "unique-values" || kind === "column-profile") latestScanToken = event.data.token;
+  if (kind in latestTokens) latestTokens[kind] = event.data.token;
   if (IMMEDIATE_MESSAGE_KINDS.has(kind) && sourceFile) return handleMessage(event);
   operationQueue = operationQueue.then(() => handleMessage(event));
   return operationQueue;

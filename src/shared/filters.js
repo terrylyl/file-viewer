@@ -134,7 +134,6 @@ function evaluateColumnFilterCondition(value, condition) {
 function columnFilterAllowsValue(filter, value) {
   if (!filter) return true;
   if (filter.mode === "all") return true;
-  if (filter.allowedValues) return filter.allowedValues.has(value);
   const values = filter.valueSet || new Set(filter.values || []);
   if (filter.mode === "exclude") return !values.has(value);
   return values.has(value);
@@ -171,4 +170,73 @@ function applyRowWindow(rowIndexes, rowWindow) {
   if (normalized.mode === "first") return rowIndexes.slice(0, normalized.count);
   if (normalized.mode === "range") return rowIndexes.slice(normalized.start - 1, normalized.end);
   return rowIndexes;
+}
+
+function rowMatchesSearch(row, request, needle) {
+  const selectedColumn = Number(request.selectedColumn);
+  if (selectedColumn >= 0) {
+    return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
+  }
+  for (const cell of row) {
+    if (normalizeForSearch(cell, request.caseSensitive).includes(needle)) return true;
+  }
+  return false;
+}
+
+function countColumnValues(rowCount, getRow, columnIndex) {
+  const counts = new Map();
+  for (let index = 0; index < rowCount; index += 1) {
+    const row = getRow(index);
+    if (!row) continue;
+    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  return counts;
+}
+
+function listColumnUniqueValues(rowCount, getRow, columnIndex) {
+  return [...countColumnValues(rowCount, getRow, columnIndex).entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => compareCells(a.value, b.value));
+}
+
+function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
+  const duplicates = new Set();
+  for (const [value, count] of countColumnValues(rowCount, getRow, columnIndex)) {
+    if (count > 1 && value.trim()) duplicates.add(value);
+  }
+  return duplicates;
+}
+
+// 主线程回退和 query Worker 共用同一份视图计算，两边只是取行方式不同。
+function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
+  const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
+  const hiddenRows = new Set(request.hiddenRows || []);
+  const filters = (request.filters || []).map((filter) => ({
+    ...filter,
+    valueSet: new Set(filter.values || []),
+  }));
+  const duplicateFilters = [...new Set(request.duplicateColumns || [])]
+    .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
+  const viewIndices = [];
+  const matchedRows = [];
+
+  for (let index = 0; index < rowCount; index += 1) {
+    if (hiddenRows.has(index)) continue;
+    const row = getRow(index);
+    if (!row) continue;
+    if (!rowPassesColumnFilters(row, filters)) continue;
+    if (duplicateFilters.some((filter) => !filter.values.has(row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex])))) continue;
+    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
+    if (hit) matchedRows.push(index);
+    if (!needle || !request.matchedOnly || hit) viewIndices.push(index);
+  }
+
+  if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
+    const column = request.sort.column;
+    const direction = request.sort.direction === "asc" ? 1 : -1;
+    viewIndices.sort((a, b) => compareCells(getRow(a)?.[column], getRow(b)?.[column]) * direction);
+  }
+
+  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
 }

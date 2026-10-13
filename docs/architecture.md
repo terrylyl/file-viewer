@@ -27,16 +27,25 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 ## Source Map
 
 - `index.template.html`: single-page shell with inline placeholders.
-- `src/app/state.js`: constants, DOM references, mutable application state, row storage, and Worker coordination.
-- `src/app/file-io.js`: XLSX conversion helpers, downloads, clipboard writes, and shared file/UI utilities.
-- `src/app/filtering.js`: filter state, unique values, active-filter UI, and view recomputation.
+- `src/app/state.js`: constants, DOM references, mutable application state, Worker factories, and load tokens.
+- `src/app/row-store.js`: the chunked and large-file row facades, and the mode-aware reads (`getDataRow`, `getDisplayRow`, `getDataCellValue`).
+- `src/app/large-data.js`: large-file caches, on-demand cell/row/preview requests, and the large-data Worker message handler.
+- `src/app/file-io.js`: downloads, File System Access saves, progress, toasts, and small formatting helpers.
+- `src/app/xlsx-zip.js`: reads the XLSX container without SheetJS — size limits and the XLSX-to-CSV conversion fallback.
+- `src/app/dialogs.js`: managed dialog open/close, focus trapping, and outside-interaction detection.
+- `src/app/filtering.js`: column-filter state, unique values, hidden rows, the row window, and the active-filter UI.
+- `src/app/view-query.js`: view recomputation — builds the request, drives the query Worker, falls back to the main thread, applies the result.
 - `src/app/profile.js`: column-profile requests, cache rendering, detail-panel mode switching, and profile filter actions.
-- `src/app/table.js`: cell rendering, selection, virtualized grid rendering, and resize interactions.
-- `src/app/editing.js`: clipboard import/paste, rich cell previews, editing, history, detail UI, and dialogs.
+- `src/app/table.js`: cell rendering, selection, and virtualized grid rendering.
+- `src/app/resize.js`: column, modal, and detail-panel resize interactions.
+- `src/app/editing.js`: cell writes, edit tracking, undo/redo history, highlights, and the detail and modal views.
+- `src/app/recovery-draft.js`: local edit-recovery drafts and the leave-page guard.
+- `src/app/clipboard.js`: copying selections, clipboard import, and pasting into custom columns.
+- `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
 - `src/app/columns.js`: column filter popovers, column overview, derived/concatenated columns, rename, and deletion.
 - `src/app/import.js`: dataset setup and CSV, JSON, JSONL, and Excel import orchestration.
-- `src/app/export.js`: row-window controls and filtered CSV/XLSX export orchestration.
-- `src/app/main.js`: remaining workspace commands, event wiring, and application startup.
+- `src/app/export.js`: filtered CSV/XLSX export and split-range planning UI.
+- `src/app/main.js`: command palette, workspace shortcuts, event wiring, and application startup.
 - `src/shared/*.js`: pure helpers reused by the main thread and Worker sources. `export-split.js` is the exception that only reaches the main thread — the build composes each target from the shared modules it actually needs, and no Worker plans export ranges.
 - `src/workers/*.js`: CSV/JSONL parsing, query/filtering/sorting, original-file offset-indexed large-text data, and Excel parsing Worker logic.
 - `vendor/xlsx.full.min.js`: reviewed, pinned SheetJS build input; it is integrity-checked before being inlined into the generated Excel Worker.
@@ -48,6 +57,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `tests/query-worker-filter.test.mjs`: validates query Worker filtering behavior.
 - `tests/shared-core.test.mjs`: validates shared pure helpers directly.
 - `tests/large-data-worker.test.mjs`: indexing, encoding detection, and on-demand read behavior for the large-file Worker.
+- `tests/app-large-data-state.test.mjs`: runs selected main-thread functions against stubs — large-file draft restore and column-scan pending release.
 - `tests/rfc4180-conformance.test.mjs`: RFC 4180 corpus run through both parsing paths, plus the documented deviations.
 - `tests/csv-differential-fuzz.test.mjs`: randomly generated *well-formed* CSV compared field by field against a strict RFC 4180 reference.
 - `tests/csv-path-parity.test.mjs`: 44 hand-written shapes compared item by item across the two parsing paths.
@@ -159,7 +169,7 @@ Parser and sheet loaders should ultimately produce:
 
 Rows are stored behind a chunked array facade:
 
-- `state.rows` behaves like an array for existing call sites: `state.rows.length`, `state.rows[index]`, `for...of`, `forEach`, `map`, and `slice`.
+- `state.rows` supports exactly what call sites use: `state.rows.length`, `state.rows[index]`, `for...of`, and `forEach`. It is not an `Array`; there is deliberately no `map`, `slice`, or way to materialize every row.
 - Internally, rows are chunked in `state.rowChunks`.
 - Query Worker seeding sends `state.rowChunks`, `rowCount`, and `ROW_CHUNK_SIZE`.
 
@@ -167,7 +177,6 @@ Maintenance rules:
 
 - Use `state.rows[index]` for row lookup.
 - Use `state.rows.forEach(...)` or `for...of state.rows` for iteration.
-- Avoid `state.rows.toArray()` on large datasets unless the feature truly needs a full materialized array.
 - After structural row or column changes, reseed dependent Worker state with `seedQueryWorker()`.
 - After loading a dataset, call `setDataset(result)` rather than assigning row chunks directly.
 
@@ -242,7 +251,7 @@ Main-thread coordination:
 - `seedQueryWorker()` sends chunks after dataset or structural changes.
 - `runQueryInWorker(request)` sends query requests.
 - `applyQueryResult(result)` applies returned `viewIndices` and `matchedRows`.
-- `computeViewSync(request)` is the fallback when Worker state is not ready.
+- `computeViewSync(request)` is the fallback when Worker state is not ready. It and the query Worker both call `runViewQuery(...)` in `src/shared/filters.js`, so the two paths cannot disagree; the large-data Worker streams rows and keeps its own loop, sharing only `rowMatchesSearch(...)`.
 - `patchQueryWorkerCells(changes)` patches edited cells without reseeding the entire dataset.
 
 Staleness guards:
@@ -266,7 +275,7 @@ Two encoding hazards are handled here specifically, because this path parses byt
 - The 512 KiB detection sample is trimmed back to a UTF-8 character boundary before the `fatal: true` probe. Without it, a sample that cut a multi-byte character mid-sequence pushed ordinary UTF-8 CJK files onto the GB18030 branch and garbled the whole table. `TextDecoder("gb18030")` never throws, so that branch is validated by checking for replacement characters instead of by exception.
 - Under GB18030/GBK the second byte of a character falls in `0x40-0xFE` and overlaps ASCII `\ [ { |` and backtick. The scanner skips whole characters after a `0x81-0xFE` lead byte so a Chinese character cannot be read as an escape or a structure opener.
 
-The Worker services separate `get-previews`, `get-cell`, and `get-rows` requests. Exact text is decoded from `File.slice(start, end)` only when needed; previews read whole rows in one slice when the row is small and fall back to per-cell bounded reads for very large rows. `get-previews` returns one character more than `PREVIEW_LIMIT` so the main thread's `summarize()` can tell a truncated cell from one that merely fills the limit. Edits and derived columns are overlays over the immutable source index. Search/filter/sort operations decode bounded row batches, publish progress, and use query tokens to discard stale work; unique-value, column-profile, and duplicate-value scans carry their own `latestScanToken` so a newer request cancels an older one. Read requests bypass the serial operation queue, so a long full-table scan cannot freeze viewport scrolling. The main thread warns after 15 seconds without load progress and fails the load after 45 seconds so a silently terminated Worker does not leave the UI waiting forever.
+Cell edits in large-file mode are owned by `largeData.editedValues` on the main thread and `cellOverrides` in the Worker; cached rows and previews are display copies that may be absent, so writers must not assume a row is loaded. The Worker services separate `get-previews`, `get-cell`, and `get-rows` requests. Exact text is decoded from `File.slice(start, end)` only when needed; previews read whole rows in one slice when the row is small and fall back to per-cell bounded reads for very large rows. `get-previews` returns one character more than `PREVIEW_LIMIT` so the main thread's `summarize()` can tell a truncated cell from one that merely fills the limit. Edits and derived columns are overlays over the immutable source index. Search/filter/sort operations decode bounded row batches, publish progress, and use query tokens to discard stale work; queries, unique-value scans, and column-profile scans each track their own latest token, so a newer request cancels an older one of the same kind only. A cancelled scan never publishes or caches a partial result, and every column scan answers with `-complete`, `-cancelled`, or `-error` so the main thread can release that column's pending state (`applyColumnValueReply`, `applyColumnProfileReply`). Read requests bypass the serial operation queue, so a long full-table scan cannot freeze viewport scrolling. The main thread warns after 15 seconds without load progress and fails the load after 45 seconds so a silently terminated Worker does not leave the UI waiting forever.
 
 The main thread limits preview, full-cell, and full-row caches by estimated bytes rather than entry count. Detail and modal views render one text page at a time so a very large cell is not appended to one ever-growing DOM node.
 
@@ -405,6 +414,8 @@ Export uses current `viewIndices` and visible columns. CSV export is chunked thr
 
 Recovery drafts contain only the changed cell coordinates and values, not the complete source file. They are written immediately to `sessionStorage` and best-effort to IndexedDB. The draft key combines file kind, name, size, modification time, and sheet/delimiter so a matching draft can be offered after the same file is loaded again. Do not broaden this into complete-file persistence without revisiting the local-data privacy statement and capacity limits.
 
+恢复草稿与大文件批量粘贴共用 `readDataCellValues(...)` 预读全部目标的真实原值，读取成功后才同步应用整批修改。原值快照独立于可淘汰的单元格缓存，并同时用于编辑追踪和撤销历史；预读期间切换数据集、改变列结构或编辑目标单元格会取消该批操作。待恢复草稿在成功应用前保留在 `pendingRecoveryDraft`，自动保存和页面离开时的 flush 不得覆盖它；读取失败保留完整草稿与恢复弹窗，允许重试。
+
 ## Async And Stale Result Guards
 
 Use these guards consistently:
@@ -448,11 +459,20 @@ Application source is split along stable ownership boundaries while preserving t
 src/
 ├─ app/
 │  ├─ state.js
+│  ├─ row-store.js
+│  ├─ large-data.js
 │  ├─ file-io.js
+│  ├─ xlsx-zip.js
+│  ├─ dialogs.js
 │  ├─ filtering.js
+│  ├─ view-query.js
 │  ├─ profile.js
 │  ├─ table.js
+│  ├─ resize.js
 │  ├─ editing.js
+│  ├─ recovery-draft.js
+│  ├─ clipboard.js
+│  ├─ content-preview.js
 │  ├─ columns.js
 │  ├─ import.js
 │  ├─ export.js
@@ -471,4 +491,4 @@ src/
    └─ export-split.js
 ```
 
-These files are ordered build fragments, not browser ES modules. `scripts/build-single-html.mjs` loads them in the order shown and inlines them into one shared script scope in `index.html`. Keep declarations in the owning fragment, avoid introducing top-level side effects before `main.js`, and update the build-order contract test whenever a fragment is added or moved.
+These files are ordered build fragments, not browser ES modules. `scripts/build-single-html.mjs` loads them in the order shown and inlines them into one shared script scope in `index.html`. Every fragment between `state.js` and `main.js` holds only function declarations (plus a few constants), so their relative order carries no meaning; only `state.js` first and `main.js` last are load-bearing. Keep declarations in the owning fragment, avoid introducing top-level side effects before `main.js`, and update the build-order contract test whenever a fragment is added or moved.

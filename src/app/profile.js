@@ -97,6 +97,21 @@ function requestColumnProfile(columnIndex) {
   }, 0);
 }
 
+function applyColumnProfileReply(message) {
+  const type = String(message.type || "");
+  if (!type.startsWith("column-profile-")) return false;
+  const columnKey = String(message.columnIndex);
+  if (message.token !== state.columnProfileTokens.get(columnKey)) return true;
+  state.columnProfilePending.delete(columnKey);
+  state.columnProfileTokens.delete(columnKey);
+  if (type === "column-profile-complete") state.columnProfileCache.set(columnKey, message.profile);
+  if (state.detailMode !== "profile" || state.profileColumnIndex !== message.columnIndex) return true;
+  if (type === "column-profile-error") renderColumnProfileError(message.message);
+  // 被取消时面板还停在这一列，重新渲染会重新发起画像。
+  else renderColumnProfile();
+  return true;
+}
+
 function appendColumnProfileMetric(container, label, value, action = null) {
   const element = action ? document.createElement("button") : document.createElement("div");
   if (action) element.type = "button";

@@ -145,7 +145,7 @@ test("delimiter corpus: detection and column count", () => {
 
   for (const entry of CORPUS) {
     const expected = entry.current || entry;
-    const detected = core.detectDelimiter(entry.input);
+    const detected = core.detectCsvDelimiter(entry.input);
     const parsed = core.parseCsvText(entry.input);
     if (detected !== expected.delimiter || parsed.headers.length !== expected.columns) {
       failures.push(

@@ -1,22 +1,3 @@
-async function copySelectedRow() {
-  if (!state.selected) return;
-  try {
-    const visibleColumns = getVisibleColumnIndexes();
-    const row = isLargeDataMode()
-      ? (await getLargeDataRows([state.selected.rowIndex]))[0]
-      : getDataRow(state.selected.rowIndex);
-    if (!row) return;
-    await copyText(visibleColumns.map((col) => row[col] || "").join("\t"));
-  } catch (error) {
-    els.leftStatus.textContent = `复制当前行失败：${error.message}`;
-  }
-}
-
-function copySelectedHeader() {
-  if (!state.selected) return;
-  copyText(state.headers[state.selected.columnIndex] || "");
-}
-
 function setDetailPanelCollapsed(collapsed) {
   els.detailPanel.classList.toggle("collapsed", collapsed);
   els.mainLayout.classList.toggle("detail-collapsed", collapsed);

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-hLJcsg6rieVjz+zCDY9fNTTMN3u7iitcjtfgaeL5atc='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-H4xyA1Xv6iQvPckgltL2I5yoem9Q8Rvc6i+y7Panmrs='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -3899,6 +3899,16 @@
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
 
+function normalizeHeaders(rawHeaders, columnCount) {
+  const used = new Map();
+  return Array.from({ length: columnCount }, (_, index) => {
+    const name = rawHeaders[index] == null || rawHeaders[index] === "" ? `Column ${index + 1}` : String(rawHeaders[index]);
+    const seen = used.get(name) || 0;
+    used.set(name, seen + 1);
+    return seen ? `${name} (${seen + 1})` : name;
+  });
+}
+
 function detectDuplicateHeaderIssues(headers) {
   const groups = new Map();
   headers.forEach((header, index) => {
@@ -4815,24 +4825,6 @@ function findCsvDelimiterAlternative(text, chosen, options = {}) {
 }
 
 const DEFAULT_PREVIEW_LIMIT = 500;
-const DEFAULT_LONG_FIELD_THRESHOLD = 50000;
-const EMPTY_RATIO_THRESHOLD = 0.6;
-
-function detectDelimiter(text) {
-  return detectCsvDelimiter(text);
-}
-
-function normalizeHeaders(rawHeaders, columnCount) {
-  const used = new Map();
-  const headers = [];
-  for (let i = 0; i < columnCount; i += 1) {
-    const raw = rawHeaders[i] == null || rawHeaders[i] === "" ? `Column ${i + 1}` : String(rawHeaders[i]);
-    const seen = used.get(raw) || 0;
-    used.set(raw, seen + 1);
-    headers.push(seen === 0 ? raw : `${raw} (${seen + 1})`);
-  }
-  return headers;
-}
 
 function buildIssueSummary(type, rowNumber, columnIndex, columnName, detail, sample) {
   return {
@@ -4843,26 +4835,6 @@ function buildIssueSummary(type, rowNumber, columnIndex, columnName, detail, sam
     detail,
     sample: sample == null ? "" : String(sample).slice(0, 300),
   };
-}
-
-function detectDuplicateColumns(rawHeaders) {
-  const groups = new Map();
-  rawHeaders.forEach((header, index) => {
-    const name = header == null || header === "" ? `Column ${index + 1}` : String(header);
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(index);
-  });
-  return [...groups.entries()]
-    .filter(([, indexes]) => indexes.length > 1)
-    .map(([columnName, columnIndexes]) => ({
-      type: "重复列名",
-      rowNumber: 1,
-      columnIndex: columnIndexes[0],
-      columnIndexes,
-      columnName,
-      detail: `列名出现 ${columnIndexes.length} 次：${columnIndexes.map((index) => index + 1).join(", ")}`,
-      sample: columnName,
-    }));
 }
 
 function getMaxRecordColumns(records, minimumColumns = 0) {
@@ -5061,9 +5033,9 @@ function repairAnomalousRecords(text, delimiter, initialEntries, expectedColumns
 }
 
 function parseCsvText(text, options = {}) {
-  const delimiter = options.delimiter || detectDelimiter(text);
+  const delimiter = options.delimiter || detectCsvDelimiter(text);
   const previewLimit = options.previewLimit || DEFAULT_PREVIEW_LIMIT;
-  const longFieldThreshold = options.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD;
+  const longFieldThreshold = options.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   // 先按严格 RFC4180 解析一遍。合法 CSV 到这里就已经是正确结果，宽容解析
   // 只在后面对"列数对不上"的记录出手，因此不可能把一份本来正确的文件改坏。
   const records = [];
@@ -5125,7 +5097,7 @@ function parseCsvText(text, options = {}) {
     inconsistentRows: [],
     sparseRows: [],
     longFields: [],
-    duplicateColumns: detectDuplicateColumns(rawHeaders),
+    duplicateColumns: detectDuplicateHeaderIssues(rawHeaders),
   };
   if (headerIndex > 0 && manualHeaderIndex < 0) {
     issues.inconsistentRows.push(
@@ -5193,7 +5165,7 @@ function parseCsvText(text, options = {}) {
     }
 
     const emptyCount = rawRow.filter((cell) => cell === "").length + Math.max(0, maxColumns - rawRow.length);
-    if (maxColumns > 1 && emptyCount / maxColumns >= EMPTY_RATIO_THRESHOLD) {
+    if (maxColumns > 1 && emptyCount / maxColumns >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
       issues.sparseRows.push(
         buildIssueSummary(
           "空字段比例高",
@@ -5260,7 +5232,7 @@ function stringifyJsonlCellValue(value) {
 }
 
 function parseJsonlText(text, options = {}) {
-  const longFieldThreshold = options.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD;
+  const longFieldThreshold = options.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   const lines = String(text == null ? "" : text).split(/\r\n|\r|\n/);
   const records = [];
   const keyOrder = [];
@@ -5304,7 +5276,7 @@ function parseJsonlText(text, options = {}) {
     const row = keyOrder.map((key) => stringifyJsonlCellValue(record.value[key]));
     rows.push(row);
     const emptyCount = row.filter((cell) => cell === "").length;
-    if (headers.length > 1 && emptyCount / headers.length >= EMPTY_RATIO_THRESHOLD) {
+    if (headers.length > 1 && emptyCount / headers.length >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
       issues.sparseRows.push(
         buildIssueSummary(
           "空字段比例高",
@@ -5379,7 +5351,7 @@ function decodeBuffer(buffer, encodingPreference = "auto") {
 }
 
 self.__CSV_CORE__ = {
-  detectDelimiter,
+  detectCsvDelimiter,
   createCsvRecordParser,
   parseCsvText,
   parseJsonlText,
@@ -5399,7 +5371,7 @@ self.onmessage = (event) => {
     if (message.kind === "parse-jsonl") {
       self.postMessage({ type: "progress", stage: "解析 JSONL", progress: 0.12 });
       const result = parseJsonlText(decoded.text, {
-        longFieldThreshold: message.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD,
+        longFieldThreshold: message.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD,
         onProgress(progress) {
           self.postMessage({
             type: "progress",
@@ -5422,13 +5394,13 @@ self.onmessage = (event) => {
     }
 
     self.postMessage({ type: "progress", stage: "识别分隔符", progress: 0.1 });
-    const delimiter = message.delimiter || detectDelimiter(decoded.text);
+    const delimiter = message.delimiter || detectCsvDelimiter(decoded.text);
     const result = parseCsvText(decoded.text, {
       delimiter,
       strict: Boolean(message.strict),
       headerIndex: message.headerRow > 0 ? message.headerRow - 1 : -1,
       previewLimit: message.previewLimit || DEFAULT_PREVIEW_LIMIT,
-      longFieldThreshold: message.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD,
+      longFieldThreshold: message.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD,
       onProgress(progress) {
         self.postMessage({
           type: "progress",
@@ -5763,7 +5735,6 @@ function evaluateColumnFilterCondition(value, condition) {
 function columnFilterAllowsValue(filter, value) {
   if (!filter) return true;
   if (filter.mode === "all") return true;
-  if (filter.allowedValues) return filter.allowedValues.has(value);
   const values = filter.valueSet || new Set(filter.values || []);
   if (filter.mode === "exclude") return !values.has(value);
   return values.has(value);
@@ -5802,6 +5773,75 @@ function applyRowWindow(rowIndexes, rowWindow) {
   return rowIndexes;
 }
 
+function rowMatchesSearch(row, request, needle) {
+  const selectedColumn = Number(request.selectedColumn);
+  if (selectedColumn >= 0) {
+    return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
+  }
+  for (const cell of row) {
+    if (normalizeForSearch(cell, request.caseSensitive).includes(needle)) return true;
+  }
+  return false;
+}
+
+function countColumnValues(rowCount, getRow, columnIndex) {
+  const counts = new Map();
+  for (let index = 0; index < rowCount; index += 1) {
+    const row = getRow(index);
+    if (!row) continue;
+    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  return counts;
+}
+
+function listColumnUniqueValues(rowCount, getRow, columnIndex) {
+  return [...countColumnValues(rowCount, getRow, columnIndex).entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => compareCells(a.value, b.value));
+}
+
+function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
+  const duplicates = new Set();
+  for (const [value, count] of countColumnValues(rowCount, getRow, columnIndex)) {
+    if (count > 1 && value.trim()) duplicates.add(value);
+  }
+  return duplicates;
+}
+
+// 主线程回退和 query Worker 共用同一份视图计算，两边只是取行方式不同。
+function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
+  const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
+  const hiddenRows = new Set(request.hiddenRows || []);
+  const filters = (request.filters || []).map((filter) => ({
+    ...filter,
+    valueSet: new Set(filter.values || []),
+  }));
+  const duplicateFilters = [...new Set(request.duplicateColumns || [])]
+    .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
+  const viewIndices = [];
+  const matchedRows = [];
+
+  for (let index = 0; index < rowCount; index += 1) {
+    if (hiddenRows.has(index)) continue;
+    const row = getRow(index);
+    if (!row) continue;
+    if (!rowPassesColumnFilters(row, filters)) continue;
+    if (duplicateFilters.some((filter) => !filter.values.has(row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex])))) continue;
+    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
+    if (hit) matchedRows.push(index);
+    if (!needle || !request.matchedOnly || hit) viewIndices.push(index);
+  }
+
+  if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
+    const column = request.sort.column;
+    const direction = request.sort.direction === "asc" ? 1 : -1;
+    viewIndices.sort((a, b) => compareCells(getRow(a)?.[column], getRow(b)?.[column]) * direction);
+  }
+
+  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+}
+
 let queryChunks = [];
 let queryRowCount = 0;
 let queryChunkSize = 5000;
@@ -5813,91 +5853,19 @@ function getQueryRow(index) {
   return chunk ? chunk[index % queryChunkSize] || null : null;
 }
 
-function rowMatches(row, request, needle) {
-  if (!needle) return false;
-  const selectedColumn = Number(request.selectedColumn);
-  if (selectedColumn >= 0) {
-    return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
-  }
-  for (const cell of row) {
-    if (normalizeForSearch(cell, request.caseSensitive).includes(needle)) return true;
-  }
-  return false;
-}
-
 function getDuplicateValues(columnIndex) {
-  if (duplicateValueCache.has(columnIndex)) return duplicateValueCache.get(columnIndex);
-  const counts = new Map();
-  for (let index = 0; index < queryRowCount; index += 1) {
-    const row = getQueryRow(index);
-    if (!row) continue;
-    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-    if (!value.trim()) continue;
-    counts.set(value, (counts.get(value) || 0) + 1);
+  if (!duplicateValueCache.has(columnIndex)) {
+    duplicateValueCache.set(columnIndex, findDuplicateColumnValues(queryRowCount, getQueryRow, columnIndex));
   }
-  const duplicates = new Set();
-  for (const [value, count] of counts) {
-    if (count > 1) duplicates.add(value);
-  }
-  duplicateValueCache.set(columnIndex, duplicates);
-  return duplicates;
-}
-
-function rowPassesDuplicateFilters(row, duplicateFilters) {
-  for (const filter of duplicateFilters) {
-    const value = row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex]);
-    if (!filter.values.has(value)) return false;
-  }
-  return true;
+  return duplicateValueCache.get(columnIndex);
 }
 
 function runQuery(request) {
-  const query = String(request.query || "");
-  const needle = query ? normalizeForSearch(query, request.caseSensitive) : "";
-  const matchedOnly = Boolean(request.matchedOnly);
-  const hiddenRows = new Set(request.hiddenRows || []);
-  const filters = (request.filters || []).map((filter) => ({
-    ...filter,
-    valueSet: new Set(filter.values || []),
-  }));
-  const duplicateFilters = [...new Set(request.duplicateColumns || [])]
-    .map((columnIndex) => Number(columnIndex))
-    .filter((columnIndex) => Number.isInteger(columnIndex) && columnIndex >= 0)
-    .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
-  const viewIndices = [];
-  const matchedRows = [];
-
-  for (let index = 0; index < queryRowCount; index += 1) {
-    if (hiddenRows.has(index)) continue;
-    const row = getQueryRow(index);
-    if (!row) continue;
-    if (!rowPassesColumnFilters(row, filters)) continue;
-    if (!rowPassesDuplicateFilters(row, duplicateFilters)) continue;
-    const hit = needle ? rowMatches(row, request, needle) : false;
-    if (hit) matchedRows.push(index);
-    if (!needle || !matchedOnly || hit) viewIndices.push(index);
-  }
-
-  if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
-    const column = request.sort.column;
-    const direction = request.sort.direction === "asc" ? 1 : -1;
-    viewIndices.sort((a, b) => compareCells(getQueryRow(a)?.[column], getQueryRow(b)?.[column]) * direction);
-  }
-
-  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+  return runViewQuery(request, queryRowCount, getQueryRow, getDuplicateValues);
 }
 
 function computeUniqueValues(columnIndex) {
-  const counts = new Map();
-  for (let index = 0; index < queryRowCount; index += 1) {
-    const row = getQueryRow(index);
-    if (!row) continue;
-    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-    counts.set(value, (counts.get(value) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([value, count]) => ({ value, count }))
-    .sort((a, b) => compareCells(a.value, b.value));
+  return listColumnUniqueValues(queryRowCount, getQueryRow, columnIndex);
 }
 
 function computeColumnProfile(columnIndex) {
@@ -6297,7 +6265,6 @@ function evaluateColumnFilterCondition(value, condition) {
 function columnFilterAllowsValue(filter, value) {
   if (!filter) return true;
   if (filter.mode === "all") return true;
-  if (filter.allowedValues) return filter.allowedValues.has(value);
   const values = filter.valueSet || new Set(filter.values || []);
   if (filter.mode === "exclude") return !values.has(value);
   return values.has(value);
@@ -6334,6 +6301,156 @@ function applyRowWindow(rowIndexes, rowWindow) {
   if (normalized.mode === "first") return rowIndexes.slice(0, normalized.count);
   if (normalized.mode === "range") return rowIndexes.slice(normalized.start - 1, normalized.end);
   return rowIndexes;
+}
+
+function rowMatchesSearch(row, request, needle) {
+  const selectedColumn = Number(request.selectedColumn);
+  if (selectedColumn >= 0) {
+    return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
+  }
+  for (const cell of row) {
+    if (normalizeForSearch(cell, request.caseSensitive).includes(needle)) return true;
+  }
+  return false;
+}
+
+function countColumnValues(rowCount, getRow, columnIndex) {
+  const counts = new Map();
+  for (let index = 0; index < rowCount; index += 1) {
+    const row = getRow(index);
+    if (!row) continue;
+    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
+    counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  return counts;
+}
+
+function listColumnUniqueValues(rowCount, getRow, columnIndex) {
+  return [...countColumnValues(rowCount, getRow, columnIndex).entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => compareCells(a.value, b.value));
+}
+
+function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
+  const duplicates = new Set();
+  for (const [value, count] of countColumnValues(rowCount, getRow, columnIndex)) {
+    if (count > 1 && value.trim()) duplicates.add(value);
+  }
+  return duplicates;
+}
+
+// 主线程回退和 query Worker 共用同一份视图计算，两边只是取行方式不同。
+function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
+  const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
+  const hiddenRows = new Set(request.hiddenRows || []);
+  const filters = (request.filters || []).map((filter) => ({
+    ...filter,
+    valueSet: new Set(filter.values || []),
+  }));
+  const duplicateFilters = [...new Set(request.duplicateColumns || [])]
+    .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
+  const viewIndices = [];
+  const matchedRows = [];
+
+  for (let index = 0; index < rowCount; index += 1) {
+    if (hiddenRows.has(index)) continue;
+    const row = getRow(index);
+    if (!row) continue;
+    if (!rowPassesColumnFilters(row, filters)) continue;
+    if (duplicateFilters.some((filter) => !filter.values.has(row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex])))) continue;
+    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
+    if (hit) matchedRows.push(index);
+    if (!needle || !request.matchedOnly || hit) viewIndices.push(index);
+  }
+
+  if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
+    const column = request.sort.column;
+    const direction = request.sort.direction === "asc" ? 1 : -1;
+    viewIndices.sort((a, b) => compareCells(getRow(a)?.[column], getRow(b)?.[column]) * direction);
+  }
+
+  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+}
+
+const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
+const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+
+function normalizeHeaders(rawHeaders, columnCount) {
+  const used = new Map();
+  return Array.from({ length: columnCount }, (_, index) => {
+    const name = rawHeaders[index] == null || rawHeaders[index] === "" ? `Column ${index + 1}` : String(rawHeaders[index]);
+    const seen = used.get(name) || 0;
+    used.set(name, seen + 1);
+    return seen ? `${name} (${seen + 1})` : name;
+  });
+}
+
+function detectDuplicateHeaderIssues(headers) {
+  const groups = new Map();
+  headers.forEach((header, index) => {
+    const name = header == null || header === "" ? `Column ${index + 1}` : String(header);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(index);
+  });
+  return [...groups.entries()]
+    .filter(([, indexes]) => indexes.length > 1)
+    .map(([columnName, columnIndexes]) => ({
+      type: "重复列名",
+      rowNumber: 1,
+      columnIndex: columnIndexes[0],
+      columnIndexes,
+      columnName,
+      detail: `列名出现 ${columnIndexes.length} 次：${columnIndexes.map((index) => index + 1).join(", ")}`,
+      sample: columnName,
+    }));
+}
+
+function appendRowIssues(issues, headers, row, index, options = {}) {
+  if (!row) return;
+  const expected = headers.length;
+  const rowNumber = index + 2;
+  const emptyRatioThreshold = options.emptyRatioThreshold ?? DEFAULT_EMPTY_RATIO_THRESHOLD;
+  const longFieldThreshold = options.longFieldThreshold ?? DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
+  if (row.length !== expected) {
+    issues.inconsistentRows.push({
+      type: "列数不一致",
+      rowNumber,
+      columnIndex: -1,
+      columnName: "",
+      detail: `期望 ${expected} 列，实际 ${row.length} 列`,
+      sample: row.join(",").slice(0, 300),
+    });
+  }
+  const emptyCount = row.filter((cell) => cell === "").length;
+  if (expected > 1 && emptyCount / expected >= emptyRatioThreshold) {
+    issues.sparseRows.push({
+      type: "空字段比例高",
+      rowNumber,
+      columnIndex: -1,
+      columnName: "",
+      detail: `空字段 ${emptyCount}/${expected}`,
+      sample: row.join(",").slice(0, 300),
+    });
+  }
+  row.forEach((cell, col) => {
+    const text = cell == null ? "" : String(cell);
+    if (text.length >= longFieldThreshold) {
+      issues.longFields.push({
+        type: "超长字段",
+        rowNumber,
+        columnIndex: col,
+        columnName: headers[col] || `Column ${col + 1}`,
+        detail: `${text.length} 字符`,
+        sample: text.slice(0, 300),
+      });
+    }
+  });
+}
+
+function analyzeRows(headers, rows, options = {}) {
+  const issues = { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: detectDuplicateHeaderIssues(headers) };
+  rows.forEach((row, index) => appendRowIssues(issues, headers, row, index, options));
+  return issues;
 }
 
 const CSV_NUMERIC_PATTERN = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
@@ -7264,8 +7381,9 @@ let virtualColumns = new Map();
 let cellOverrides = new Map();
 let duplicateValueCache = new Map();
 let operationQueue = Promise.resolve();
-let latestQueryToken = 0;
-let latestScanToken = 0;
+// 每类可取消操作各自只认最新的一个 token：新查询取消旧查询，新的唯一值统计取消旧的唯一值统计。
+// 唯一值和列画像互不取消，否则打开列画像会让筛选菜单里正在进行的统计白跑。
+const latestTokens = { query: 0, "unique-values": 0, "column-profile": 0 };
 
 function setSourceEncoding(label, name) {
   sourceEncoding = label;
@@ -7325,16 +7443,6 @@ function createGrowableU8(initialCapacity = 1024) {
       return data.slice(0, length);
     },
   };
-}
-
-function normalizeHeaders(raw, columnCount) {
-  const used = new Map();
-  return Array.from({ length: columnCount }, (_, index) => {
-    const source = raw[index] == null || raw[index] === "" ? `Column ${index + 1}` : String(raw[index]);
-    const seen = used.get(source) || 0;
-    used.set(source, seen + 1);
-    return seen ? `${source} (${seen + 1})` : source;
-  });
 }
 
 // 采样是按固定字节数截的，很可能把一个多字节字符切成两半。
@@ -8403,17 +8511,6 @@ async function decodeCsvDescriptor(descriptor) {
   return normalizeDecodedCsvCell(text, descriptor.flags, true);
 }
 
-function detectDuplicateHeaderIssues(sourceHeaders) {
-  const groups = new Map();
-  sourceHeaders.forEach((value, index) => {
-    const key = value == null || value === "" ? `Column ${index + 1}` : String(value);
-    groups.set(key, [...(groups.get(key) || []), index]);
-  });
-  return [...groups.entries()].filter(([, indexes]) => indexes.length > 1).map(([columnName, columnIndexes]) => (
-    buildIssue("重复列名", 1, columnIndexes[0], columnName, `列名出现 ${columnIndexes.length} 次：${columnIndexes.map((index) => index + 1).join(", ")}`, columnName)
-  ));
-}
-
 // CSV 的索引是按 cell 建的（starts 4B + ends 4B + flags 1B），所以决定内存的是
 // cell 总数，不是文件字节数：2 GiB / 12 列的窄表有 2.13 亿个 cell，实测峰值 4.2 GB，
 // 足以压垮标签页；同样 2 GiB 但只有几列长文本的表只要几十 MB。字节上限拦不住前者，
@@ -9370,11 +9467,12 @@ async function getCell(rowIndex, columnIndex) {
   return { rowIndex, columnIndex, value: String(rows[0]?.row?.[columnIndex] ?? "") };
 }
 
-// scope 决定用哪个 token 判活："query" 跟随最新查询，"scan" 跟随最新的唯一值/列画像请求。
-// 两者都必须可取消，否则一次列筛选就会把整表扫描钉死在队列里。
+// scope 是 latestTokens 的键，决定用哪个 token 判活。
+// 全表扫描都必须可取消，否则一次列筛选就会把整表扫描钉死在队列里。
+// 返回 false 表示扫描中途被取消，调用方不能把半截结果当成完整结果发布或缓存。
 async function forEachIndexedRow(callback, token = null, scope = "query") {
   const batches = buildSequentialBatches();
-  const isStale = () => (scope === "scan" ? token !== latestScanToken : token !== latestQueryToken);
+  const isStale = () => token !== latestTokens[scope];
   let processed = 0;
   for (const batch of batches) {
     if (token != null && isStale()) return false;
@@ -9386,12 +9484,6 @@ async function forEachIndexedRow(callback, token = null, scope = "query") {
     }
   }
   return true;
-}
-
-function rowMatches(row, request, needle) {
-  const selectedColumn = Number(request.selectedColumn);
-  if (selectedColumn >= 0) return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
-  return row.some((cell) => normalizeForSearch(cell || "", request.caseSensitive).includes(needle));
 }
 
 function fingerprintValue(value) {
@@ -9409,13 +9501,14 @@ function fingerprintValue(value) {
 async function getDuplicateValues(columnIndex, token = null) {
   if (duplicateValueCache.has(columnIndex)) return duplicateValueCache.get(columnIndex);
   const counts = new Map();
-  await forEachIndexedRow((row) => {
+  const completed = await forEachIndexedRow((row) => {
     const value = String(row[columnIndex] ?? "");
     if (value.trim()) {
       const fingerprint = fingerprintValue(value);
       counts.set(fingerprint, (counts.get(fingerprint) || 0) + 1);
     }
   }, token);
+  if (!completed) return null;
   const values = new Set([...counts].filter(([, count]) => count > 1).map(([value]) => value));
   duplicateValueCache.set(columnIndex, values);
   return values;
@@ -9439,19 +9532,23 @@ async function runQuery(request, token) {
   const hiddenRows = new Set(request.hiddenRows || []);
   const filters = (request.filters || []).map((filter) => ({ ...filter, valueSet: new Set(filter.values || []) }));
   const duplicateFilters = [];
-  for (const columnIndex of new Set(request.duplicateColumns || [])) duplicateFilters.push({ columnIndex: Number(columnIndex), values: await getDuplicateValues(Number(columnIndex), token) });
+  for (const columnIndex of new Set(request.duplicateColumns || [])) {
+    const values = await getDuplicateValues(Number(columnIndex), token);
+    if (!values) return null;
+    duplicateFilters.push({ columnIndex: Number(columnIndex), values });
+  }
   const view = [];
   const matches = [];
   const sortValues = request.sort?.column >= 0 && request.sort?.direction !== "none" ? new Map() : null;
   const completed = await forEachIndexedRow((row, index) => {
     if (hiddenRows.has(index) || !rowPassesColumnFilters(row, filters)) return;
     if (duplicateFilters.some((filter) => !filter.values.has(fingerprintValue(row[filter.columnIndex] ?? "")))) return;
-    const hit = needle ? rowMatches(row, request, needle) : false;
+    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
     if (hit) matches.push(index);
     if (!needle || !request.matchedOnly || hit) view.push(index);
     if (sortValues) sortValues.set(index, row[request.sort.column] ?? "");
   }, token);
-  if (!completed || token !== latestQueryToken) return null;
+  if (!completed || token !== latestTokens.query) return null;
   if (sortValues) {
     const direction = request.sort.direction === "asc" ? 1 : -1;
     view.sort((a, b) => compareCells(sortValues.get(a), sortValues.get(b)) * direction);
@@ -9514,7 +9611,7 @@ async function computeUniqueValues(columnIndex, token) {
       return;
     }
     counts.set(value, (counts.get(value) || 0) + 1);
-  }, token, "scan");
+  }, token, "unique-values");
   if (!completed) return null;
   return {
     values: [...counts.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => compareCells(a.value, b.value)),
@@ -9527,7 +9624,7 @@ async function computeColumnProfile(columnIndex, token) {
   const completed = await forEachIndexedRow(
     (row, index) => values.set(index, String(row[columnIndex] ?? "").slice(0, INDEX_UNIQUE_VALUE_MAX_CHARS)),
     token,
-    "scan",
+    "column-profile",
   );
   if (!completed) return null;
   return buildColumnProfile(rowCount, (index) => values.get(index) ?? "");
@@ -9585,19 +9682,27 @@ async function handleMessage(event) {
       self.postMessage({ type: "columns-transformed", token: message.token });
       return;
     }
+    // 列扫描的每条路径（完成、取消、失败）都必须回一条消息，主线程靠它释放该列的 pending。
     if (message.kind === "unique-values") {
       const result = await computeUniqueValues(message.columnIndex, message.token);
-      if (!result) return;
-      self.postMessage({ type: "unique-values-complete", token: message.token, columnIndex: message.columnIndex, ...result });
+      self.postMessage(result
+        ? { type: "unique-values-complete", token: message.token, columnIndex: message.columnIndex, ...result }
+        : { type: "unique-values-cancelled", token: message.token, columnIndex: message.columnIndex });
       return;
     }
     if (message.kind === "column-profile") {
       const profile = await computeColumnProfile(message.columnIndex, message.token);
-      if (!profile) return;
-      self.postMessage({ type: "column-profile-complete", token: message.token, columnIndex: message.columnIndex, profile });
+      self.postMessage(profile
+        ? { type: "column-profile-complete", token: message.token, columnIndex: message.columnIndex, profile }
+        : { type: "column-profile-cancelled", token: message.token, columnIndex: message.columnIndex });
     }
   } catch (error) {
-    self.postMessage({ type: "error", token: message.token, message: error?.message || String(error) });
+    const text = error?.message || String(error);
+    if (message.kind === "unique-values" || message.kind === "column-profile") {
+      self.postMessage({ type: `${message.kind}-error`, token: message.token, columnIndex: message.columnIndex, message: text });
+      return;
+    }
+    self.postMessage({ type: "error", token: message.token, message: text });
   }
 }
 
@@ -9607,8 +9712,7 @@ const IMMEDIATE_MESSAGE_KINDS = new Set(["get-previews", "get-cell", "get-rows"]
 
 self.onmessage = (event) => {
   const kind = event.data?.kind;
-  if (kind === "query") latestQueryToken = event.data.token;
-  if (kind === "unique-values" || kind === "column-profile") latestScanToken = event.data.token;
+  if (kind in latestTokens) latestTokens[kind] = event.data.token;
   if (IMMEDIATE_MESSAGE_KINDS.has(kind) && sourceFile) return handleMessage(event);
   operationQueue = operationQueue.then(() => handleMessage(event));
   return operationQueue;
@@ -9642,6 +9746,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+
+function normalizeHeaders(rawHeaders, columnCount) {
+  const used = new Map();
+  return Array.from({ length: columnCount }, (_, index) => {
+    const name = rawHeaders[index] == null || rawHeaders[index] === "" ? `Column ${index + 1}` : String(rawHeaders[index]);
+    const seen = used.get(name) || 0;
+    used.set(name, seen + 1);
+    return seen ? `${name} (${seen + 1})` : name;
+  });
+}
 
 function detectDuplicateHeaderIssues(headers) {
   const groups = new Map();
@@ -10323,7 +10437,6 @@ self.onmessage = (event) => {
       function columnFilterAllowsValue(filter, value) {
         if (!filter) return true;
         if (filter.mode === "all") return true;
-        if (filter.allowedValues) return filter.allowedValues.has(value);
         const values = filter.valueSet || new Set(filter.values || []);
         if (filter.mode === "exclude") return !values.has(value);
         return values.has(value);
@@ -10362,8 +10475,87 @@ self.onmessage = (event) => {
         return rowIndexes;
       }
 
+      function rowMatchesSearch(row, request, needle) {
+        const selectedColumn = Number(request.selectedColumn);
+        if (selectedColumn >= 0) {
+          return normalizeForSearch(row[selectedColumn] || "", request.caseSensitive).includes(needle);
+        }
+        for (const cell of row) {
+          if (normalizeForSearch(cell, request.caseSensitive).includes(needle)) return true;
+        }
+        return false;
+      }
+
+      function countColumnValues(rowCount, getRow, columnIndex) {
+        const counts = new Map();
+        for (let index = 0; index < rowCount; index += 1) {
+          const row = getRow(index);
+          if (!row) continue;
+          const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
+          counts.set(value, (counts.get(value) || 0) + 1);
+        }
+        return counts;
+      }
+
+      function listColumnUniqueValues(rowCount, getRow, columnIndex) {
+        return [...countColumnValues(rowCount, getRow, columnIndex).entries()]
+          .map(([value, count]) => ({ value, count }))
+          .sort((a, b) => compareCells(a.value, b.value));
+      }
+
+      function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
+        const duplicates = new Set();
+        for (const [value, count] of countColumnValues(rowCount, getRow, columnIndex)) {
+          if (count > 1 && value.trim()) duplicates.add(value);
+        }
+        return duplicates;
+      }
+
+      // 主线程回退和 query Worker 共用同一份视图计算，两边只是取行方式不同。
+      function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
+        const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
+        const hiddenRows = new Set(request.hiddenRows || []);
+        const filters = (request.filters || []).map((filter) => ({
+          ...filter,
+          valueSet: new Set(filter.values || []),
+        }));
+        const duplicateFilters = [...new Set(request.duplicateColumns || [])]
+          .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
+        const viewIndices = [];
+        const matchedRows = [];
+
+        for (let index = 0; index < rowCount; index += 1) {
+          if (hiddenRows.has(index)) continue;
+          const row = getRow(index);
+          if (!row) continue;
+          if (!rowPassesColumnFilters(row, filters)) continue;
+          if (duplicateFilters.some((filter) => !filter.values.has(row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex])))) continue;
+          const hit = needle ? rowMatchesSearch(row, request, needle) : false;
+          if (hit) matchedRows.push(index);
+          if (!needle || !request.matchedOnly || hit) viewIndices.push(index);
+        }
+
+        if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
+          const column = request.sort.column;
+          const direction = request.sort.direction === "asc" ? 1 : -1;
+          viewIndices.sort((a, b) => compareCells(getRow(a)?.[column], getRow(b)?.[column]) * direction);
+        }
+
+        return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+      }
+
       const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
       const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+
+      function normalizeHeaders(rawHeaders, columnCount) {
+        const used = new Map();
+        return Array.from({ length: columnCount }, (_, index) => {
+          const name = rawHeaders[index] == null || rawHeaders[index] === "" ? `Column ${index + 1}` : String(rawHeaders[index]);
+          const seen = used.get(name) || 0;
+          used.set(name, seen + 1);
+          return seen ? `${name} (${seen + 1})` : name;
+        });
+      }
 
       function detectDuplicateHeaderIssues(headers) {
         const groups = new Map();
@@ -12029,6 +12221,25 @@ self.onmessage = (event) => {
         return createInlineWorker("excel-worker-source");
       }
 
+      function beginLoad() {
+        state.loadToken += 1;
+        if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
+        state.largeLoadWatchdog = 0;
+        if (state.worker) state.worker.terminate();
+        state.worker = null;
+        if (state.largeDataWorker) state.largeDataWorker.terminate();
+        state.largeDataWorker = null;
+        state.largeData = null;
+        els.cancelLoadButton.hidden = true;
+        terminateQueryWorker();
+        resetXlsxConversionOffer();
+        return state.loadToken;
+      }
+
+      function isCurrentLoad(loadToken) {
+        return loadToken === state.loadToken;
+      }
+
       function isRowIndexProperty(property) {
         if (typeof property !== "string" || property === "") return false;
         const index = Number(property);
@@ -12036,14 +12247,9 @@ self.onmessage = (event) => {
       }
 
       function createRowChunks(rows, chunkSize = ROW_CHUNK_SIZE) {
-        const sourceRows = Array.isArray(rows)
-          ? rows
-          : rows && typeof rows.toArray === "function"
-            ? rows.toArray()
-            : [];
         const chunks = [];
-        for (let index = 0; index < sourceRows.length; index += chunkSize) {
-          chunks.push(sourceRows.slice(index, index + chunkSize));
+        for (let index = 0; index < rows.length; index += chunkSize) {
+          chunks.push(rows.slice(index, index + chunkSize));
         }
         return chunks;
       }
@@ -12059,17 +12265,12 @@ self.onmessage = (event) => {
         const target = {
           __chunks: chunks,
           __chunkSize: chunkSize,
-          __rowCount: rows && typeof rows.length === "number" ? rows.length : chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+          __rowCount: rows.length,
         };
         let proxy;
         proxy = new Proxy(target, {
           get(store, property) {
             if (property === "length") return store.__rowCount;
-            if (property === "__chunks") return store.__chunks;
-            if (property === "__chunkSize") return store.__chunkSize;
-            if (property === "toArray") {
-              return () => store.__chunks.flat();
-            }
             if (property === "forEach") {
               return (callback, thisArg) => {
                 let rowIndex = 0;
@@ -12080,16 +12281,6 @@ self.onmessage = (event) => {
                   }
                 }
               };
-            }
-            if (property === "map") {
-              return (callback, thisArg) => {
-                const result = [];
-                proxy.forEach((row, rowIndex) => result.push(callback.call(thisArg, row, rowIndex, proxy)));
-                return result;
-              };
-            }
-            if (property === "slice") {
-              return (start = 0, end = store.__rowCount) => proxy.toArray().slice(start, end);
             }
             if (property === Symbol.iterator) {
               return function* iterateRows() {
@@ -12139,6 +12330,40 @@ self.onmessage = (event) => {
 
       function hasDataRowIndex(rowIndex) {
         return Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length;
+      }
+
+      function getDisplayRow(rowIndex) {
+        if (!isLargeDataMode()) return getDataRow(rowIndex);
+        const fullRow = state.largeData.rowCache.get(rowIndex);
+        if (fullRow) return fullRow;
+        return state.largeData.previewCache.get(rowIndex)?.row;
+      }
+
+      function getDataCellValue(rowIndex, columnIndex) {
+        if (isLargeDataMode() && state.largeData.editedValues.has(getCellKey(rowIndex, columnIndex))) {
+          return state.largeData.editedValues.get(getCellKey(rowIndex, columnIndex));
+        }
+        const row = getDataRow(rowIndex);
+        if (row) return row[columnIndex] == null ? "" : String(row[columnIndex]);
+        if (!isLargeDataMode()) return undefined;
+        return state.largeData.cellCache.get(getCellKey(rowIndex, columnIndex))?.value;
+      }
+
+      async function readDataCellValues(cells) {
+        const loadToken = state.loadToken;
+        const cellVersions = state.cellVersions;
+        const versions = cells.map(({ rowIndex, columnIndex }) => getCellVersion(rowIndex, columnIndex));
+        const values = [];
+        for (const { rowIndex, columnIndex } of cells) {
+          const value = isLargeDataMode()
+            ? (await requestLargeCell(rowIndex, columnIndex))?.value
+            : getDataCellValue(rowIndex, columnIndex);
+          if (!isCurrentLoad(loadToken) || cellVersions !== state.cellVersions) return null;
+          values.push(String(value ?? ""));
+        }
+        return cells.some((cell, index) => getCellVersion(cell.rowIndex, cell.columnIndex) !== versions[index])
+          ? null
+          : values;
       }
 
       function estimateLargeTextBytes(value) {
@@ -12200,23 +12425,6 @@ self.onmessage = (event) => {
           state.largeData.rowCache.delete(oldestKey);
           state.largeData.rowCacheBytes -= estimateLargeRowBytes(oldest);
         }
-      }
-
-      function getDisplayRow(rowIndex) {
-        if (!isLargeDataMode()) return getDataRow(rowIndex);
-        const fullRow = state.largeData.rowCache.get(rowIndex);
-        if (fullRow) return fullRow;
-        return state.largeData.previewCache.get(rowIndex)?.row;
-      }
-
-      function getDataCellValue(rowIndex, columnIndex) {
-        if (isLargeDataMode() && state.largeData.editedValues.has(getCellKey(rowIndex, columnIndex))) {
-          return state.largeData.editedValues.get(getCellKey(rowIndex, columnIndex));
-        }
-        const row = getDataRow(rowIndex);
-        if (row) return row[columnIndex] == null ? "" : String(row[columnIndex]);
-        if (!isLargeDataMode()) return undefined;
-        return state.largeData.cellCache.get(getCellKey(rowIndex, columnIndex))?.value;
       }
 
       function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value) {
@@ -12323,42 +12531,6 @@ self.onmessage = (event) => {
         return (rowIndices || []).map((rowIndex) => rowsByIndex.get(rowIndex));
       }
 
-      function beginLoad() {
-        state.loadToken += 1;
-        if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
-        state.largeLoadWatchdog = 0;
-        if (state.worker) state.worker.terminate();
-        state.worker = null;
-        if (state.largeDataWorker) state.largeDataWorker.terminate();
-        state.largeDataWorker = null;
-        state.largeData = null;
-        els.cancelLoadButton.hidden = true;
-        terminateQueryWorker();
-        resetXlsxConversionOffer();
-        return state.loadToken;
-      }
-
-      function isCurrentLoad(loadToken) {
-        return loadToken === state.loadToken;
-      }
-
-      function terminateQueryWorker() {
-        state.queryToken += 1;
-        if (state.queryWorker) state.queryWorker.terminate();
-        state.queryWorker = null;
-        state.queryWorkerReadyVersion = 0;
-        state.queryWorkerDirty = false;
-      }
-
-      function canUseQueryWorker() {
-        if (isLargeDataMode()) return true;
-        return Boolean(
-          state.queryWorker &&
-          state.queryWorkerReadyVersion === state.queryRowsVersion &&
-          !state.queryWorkerDirty,
-        );
-      }
-
       function initializeLargeDataWorker(worker, result) {
         terminateQueryWorker();
         state.largeDataWorker = worker;
@@ -12422,26 +12594,7 @@ self.onmessage = (event) => {
             applyQueryResult(message.result || { viewIndices: [], matchedRows: [] });
             return;
           }
-          if (message.type === "unique-values-complete") {
-            const columnKey = String(message.columnIndex);
-            if (message.token !== state.columnValueTokens.get(columnKey)) return;
-            state.columnValueCache.set(columnKey, message.values || []);
-            if (message.truncated) state.columnValueTruncated.add(columnKey);
-            else state.columnValueTruncated.delete(columnKey);
-            state.columnValuePending.delete(columnKey);
-            state.columnValueTokens.delete(columnKey);
-            if (state.columnFilterMenu.columnIndex === message.columnIndex) renderColumnFilterValues();
-            return;
-          }
-          if (message.type === "column-profile-complete") {
-            const columnKey = String(message.columnIndex);
-            if (message.token !== state.columnProfileTokens.get(columnKey)) return;
-            state.columnProfileCache.set(columnKey, message.profile);
-            state.columnProfilePending.delete(columnKey);
-            state.columnProfileTokens.delete(columnKey);
-            if (state.detailMode === "profile" && state.profileColumnIndex === message.columnIndex) renderColumnProfile();
-            return;
-          }
+          if (applyColumnValueReply(message) || applyColumnProfileReply(message)) return;
           if (message.type === "patched" || message.type === "columns-transformed") {
             const pending = state.largeData.pendingMutations.get(message.token);
             state.largeData.pendingMutations.delete(message.token);
@@ -12498,152 +12651,6 @@ self.onmessage = (event) => {
         });
       }
 
-      function seedQueryWorker() {
-        terminateQueryWorker();
-        if (!state.rows.length) return;
-        const worker = createQueryWorker();
-        const version = state.queryRowsVersion + 1;
-        state.queryRowsVersion = version;
-        state.queryWorker = worker;
-        worker.onmessage = (event) => {
-          if (worker !== state.queryWorker) return;
-          const message = event.data || {};
-          if (message.version !== state.queryRowsVersion) return;
-          if (message.type === "ready") {
-            if (state.queryWorkerDirty) {
-              seedQueryWorker();
-              return;
-            }
-            state.queryWorkerReadyVersion = message.version;
-            recomputeView();
-            return;
-          }
-          if (message.type === "query-complete") {
-            if (message.token !== state.queryToken) return;
-            applyQueryResult(message.result || { viewIndices: [], matchedRows: [] });
-            return;
-          }
-          if (message.type === "query-error") {
-            if (message.token !== state.queryToken) return;
-            els.leftStatus.textContent = `筛选计算失败：${message.message}`;
-            applyQueryResult(computeViewSync());
-            return;
-          }
-          if (message.type === "unique-values-complete") {
-            const columnKey = String(message.columnIndex);
-            if (message.token !== state.columnValueTokens.get(columnKey)) return;
-            state.columnValueCache.set(columnKey, message.values || []);
-            state.columnValuePending.delete(columnKey);
-            state.columnValueTokens.delete(columnKey);
-            if (state.columnFilterMenu.columnIndex === message.columnIndex) renderColumnFilterValues();
-            return;
-          }
-          if (message.type === "unique-values-error") {
-            const columnKey = String(message.columnIndex);
-            if (message.token !== state.columnValueTokens.get(columnKey)) return;
-            state.columnValuePending.delete(columnKey);
-            state.columnValueTokens.delete(columnKey);
-            if (state.columnFilterMenu.columnIndex === message.columnIndex) {
-              els.columnFilterSummary.textContent = `本列值统计失败：${message.message}`;
-            }
-            return;
-          }
-          if (message.type === "column-profile-complete") {
-            const columnKey = String(message.columnIndex);
-            if (message.token !== state.columnProfileTokens.get(columnKey)) return;
-            state.columnProfileCache.set(columnKey, message.profile);
-            state.columnProfilePending.delete(columnKey);
-            state.columnProfileTokens.delete(columnKey);
-            if (state.detailMode === "profile" && state.profileColumnIndex === message.columnIndex) renderColumnProfile();
-            return;
-          }
-          if (message.type === "column-profile-error") {
-            const columnKey = String(message.columnIndex);
-            if (message.token !== state.columnProfileTokens.get(columnKey)) return;
-            state.columnProfilePending.delete(columnKey);
-            state.columnProfileTokens.delete(columnKey);
-            if (state.detailMode === "profile" && state.profileColumnIndex === message.columnIndex) {
-              renderColumnProfileError(message.message);
-            }
-          }
-        };
-        worker.postMessage({
-          kind: "set-data",
-          version,
-          chunks: state.rowChunks,
-          rowCount: state.rows.length,
-          chunkSize: ROW_CHUNK_SIZE,
-        });
-      }
-
-      function serializeActiveColumnFilters() {
-        return Object.entries(state.columnFilters).map(([columnKey, filter]) => {
-          const mode = filter.mode === "exclude" ? "exclude" : filter.mode === "all" ? "all" : "include";
-          const sourceValues = filter.allowedValues || filter.values || new Set();
-          return {
-            columnIndex: Number(columnKey),
-            mode,
-            values: [...sourceValues],
-            condition: filter.condition ? { ...filter.condition } : null,
-          };
-        });
-      }
-
-      function getViewQueryRequest() {
-        return {
-          query: els.searchInput.value,
-          caseSensitive: els.caseSensitiveInput.checked,
-          selectedColumn: Number(els.searchColumnSelect.value),
-          matchedOnly: els.matchedOnlyInput.checked,
-          filters: serializeActiveColumnFilters(),
-          duplicateColumns: [...state.duplicateFilters],
-          hiddenRows: [...state.hiddenRows],
-          sort: { ...state.sort },
-          rowWindow: { ...state.rowWindow },
-        };
-      }
-
-      function patchQueryWorkerCells(changes) {
-        const normalized = (changes || [])
-          .filter((change) => Number.isInteger(change.rowIndex) && Number.isInteger(change.columnIndex))
-          .map((change) => ({
-            rowIndex: change.rowIndex,
-            columnIndex: change.columnIndex,
-            value: getDataCellValue(change.rowIndex, change.columnIndex) ?? "",
-          }));
-        if (!normalized.length) return;
-        state.queryToken += 1;
-        if (isLargeDataMode()) {
-          runLargeDataMutation("patch-cells", { changes: normalized }).catch((error) => {
-            els.leftStatus.textContent = `保存大文件编辑失败：${error.message}`;
-          });
-          return;
-        }
-        if (!canUseQueryWorker()) {
-          state.queryWorkerDirty = Boolean(state.queryWorker);
-          return;
-        }
-        state.queryWorker.postMessage({
-          kind: "patch-cells",
-          version: state.queryRowsVersion,
-          changes: normalized,
-        });
-      }
-
-      function runQueryInWorker(request) {
-        if (!canUseQueryWorker()) return false;
-        const token = state.queryToken + 1;
-        state.queryToken = token;
-        const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-        worker.postMessage({
-          kind: "query",
-          token,
-          ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-          request,
-        });
-        return true;
-      }
-
       function formatBytes(bytes) {
         if (!Number.isFinite(bytes)) return "0 B";
         const units = ["B", "KB", "MB", "GB"];
@@ -12654,6 +12661,279 @@ self.onmessage = (event) => {
           index += 1;
         }
         return `${value.toFixed(value >= 10 || index === 0 ? 0 : 1)} ${units[index]}`;
+      }
+
+      function delimiterLabel(delimiter) {
+        return describeCsvDelimiter(delimiter);
+      }
+
+      function setProgress(progress, label) {
+        els.progressBar.style.transform = `scaleX(${Math.max(0, Math.min(1, progress))})`;
+        if (label) els.leftStatus.textContent = label;
+      }
+
+      function normalizeTextParts(content) {
+        return Array.isArray(content) ? content : [content];
+      }
+
+      function downloadText(filename, content, mime = "text/csv;charset=utf-8") {
+        const blob = new Blob(["\ufeff", ...normalizeTextParts(content)], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      function downloadBinaryFile(filename, buffer, mime) {
+        const blob = new Blob([buffer], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      // 拆分导出时逐份调用 showSaveFilePicker 会连弹 N 次系统对话框。支持目录选择的
+      // 浏览器改成选一次目录、写 N 个文件；不支持的仍然退回逐份保存。
+      async function pickExportDirectory() {
+        if (!window.showDirectoryPicker) return { directory: null, cancelled: false };
+        try {
+          const directory = await window.showDirectoryPicker({ id: "file-viewer-export", mode: "readwrite" });
+          return { directory, cancelled: false };
+        } catch (error) {
+          if (error?.name === "AbortError") return { directory: null, cancelled: true };
+          // 权限被拒或环境不支持：退回逐份保存，不要让导出直接失败
+          return { directory: null, cancelled: false };
+        }
+      }
+
+      async function createDirectoryFileWritable(directory, filename) {
+        const handle = await directory.getFileHandle(filename, { create: true });
+        return handle.createWritable();
+      }
+
+      async function saveTextFileToDirectory(directory, filename, content, mime = "text/csv;charset=utf-8") {
+        const parts = normalizeTextParts(content);
+        const writable = await createDirectoryFileWritable(directory, filename);
+        try {
+          await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
+          await writable.close();
+        } catch (error) {
+          if (writable.abort) await writable.abort().catch(() => {});
+          throw error;
+        }
+      }
+
+      async function saveBinaryFileToDirectory(directory, filename, buffer, mime) {
+        const writable = await createDirectoryFileWritable(directory, filename);
+        try {
+          await writable.write(new Blob([buffer], { type: mime }));
+          await writable.close();
+        } catch (error) {
+          if (writable.abort) await writable.abort().catch(() => {});
+          throw error;
+        }
+      }
+
+      async function saveBinaryFile(filename, buffer, mime) {
+        if (window.showSaveFilePicker) {
+          try {
+            const handle = await window.showSaveFilePicker({
+              suggestedName: filename,
+              types: [{ description: "Excel workbook", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }],
+            });
+            const writable = await handle.createWritable();
+            await writable.write(new Blob([buffer], { type: mime }));
+            await writable.close();
+            els.leftStatus.textContent = "已导出 XLSX 文件";
+            return;
+          } catch (error) {
+            if (error?.name === "AbortError") return;
+          }
+        }
+        downloadBinaryFile(filename, buffer, mime);
+      }
+
+      async function openTextFileWritable(filename) {
+        if (!window.showSaveFilePicker) return { writable: null, cancelled: false };
+        const options = {
+          suggestedName: filename,
+          types: [
+            {
+              description: "CSV file",
+              accept: { "text/csv": [".csv"] },
+            },
+          ],
+        };
+        if (state.sourceFileHandle) options.startIn = state.sourceFileHandle;
+        try {
+          const handle = await window.showSaveFilePicker(options);
+          return { writable: await handle.createWritable(), cancelled: false };
+        } catch (error) {
+          if (error?.name === "AbortError") return { writable: null, cancelled: true };
+          try {
+            const handle = await window.showSaveFilePicker({ suggestedName: filename });
+            return { writable: await handle.createWritable(), cancelled: false };
+          } catch (fallbackError) {
+            if (fallbackError?.name === "AbortError") return { writable: null, cancelled: true };
+            throw fallbackError;
+          }
+        }
+      }
+
+      async function saveTextFile(filename, content, mime = "text/csv;charset=utf-8") {
+        const parts = normalizeTextParts(content);
+        if (window.showSaveFilePicker) {
+          const options = {
+            suggestedName: filename,
+            types: [
+              {
+                description: "CSV file",
+                accept: { "text/csv": [".csv"] },
+              },
+            ],
+          };
+          if (state.sourceFileHandle) options.startIn = state.sourceFileHandle;
+          try {
+            const handle = await window.showSaveFilePicker(options);
+            const writable = await handle.createWritable();
+            await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
+            await writable.close();
+            els.leftStatus.textContent = "已导出文件";
+            return;
+          } catch (error) {
+            if (error && error.name === "AbortError") return;
+            try {
+              const handle = await window.showSaveFilePicker({ suggestedName: filename });
+              const writable = await handle.createWritable();
+              await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
+              await writable.close();
+              els.leftStatus.textContent = "已导出文件";
+              return;
+            } catch (fallbackError) {
+              if (fallbackError && fallbackError.name === "AbortError") return;
+            }
+          }
+        }
+        downloadText(filename, parts, mime);
+      }
+
+      function escapeHtml(value) {
+        return String(value == null ? "" : value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+
+      function showToast(message, options = {}) {
+        const toast = document.createElement("div");
+        toast.className = `toast${options.tone === "error" ? " error" : ""}`;
+        const text = document.createElement("span");
+        text.className = "toast-message";
+        text.textContent = message;
+        toast.appendChild(text);
+
+        const configuredDuration = Number(options.duration);
+        let remaining = Number.isFinite(configuredDuration)
+          ? Math.max(0, configuredDuration)
+          : options.tone === "error" ? 7000 : 3200;
+        let timer = 0;
+        let timerStartedAt = 0;
+        let pausedForPointer = false;
+        let pausedForFocus = false;
+        let dismissed = false;
+
+        const clearTimer = (updateRemaining = true) => {
+          if (!timer) return;
+          window.clearTimeout(timer);
+          timer = 0;
+          if (updateRemaining) remaining = Math.max(0, remaining - (performance.now() - timerStartedAt));
+        };
+
+        const shouldPauseTimer = () => document.hidden || pausedForPointer || pausedForFocus;
+
+        const dismiss = () => {
+          if (dismissed) return;
+          dismissed = true;
+          clearTimer(false);
+          document.removeEventListener("visibilitychange", syncTimer);
+          toast.classList.add("dismissing");
+          const remove = () => toast.remove();
+          toast.addEventListener("transitionend", remove, { once: true });
+          window.setTimeout(remove, 220);
+        };
+
+        const startTimer = () => {
+          if (dismissed || timer || shouldPauseTimer()) return;
+          if (remaining <= 0) {
+            dismiss();
+            return;
+          }
+          timerStartedAt = performance.now();
+          timer = window.setTimeout(() => {
+            timer = 0;
+            remaining = 0;
+            dismiss();
+          }, remaining);
+        };
+
+        function syncTimer() {
+          if (shouldPauseTimer()) clearTimer();
+          else startTimer();
+        }
+
+        const pauseForPointer = () => {
+          pausedForPointer = true;
+          syncTimer();
+        };
+        const resumeForPointer = () => {
+          pausedForPointer = false;
+          syncTimer();
+        };
+        const pauseForFocus = () => {
+          pausedForFocus = true;
+          syncTimer();
+        };
+        const resumeForFocus = (event) => {
+          pausedForFocus = Boolean(event.relatedTarget && toast.contains(event.relatedTarget));
+          syncTimer();
+        };
+
+        document.addEventListener("visibilitychange", syncTimer);
+        toast.addEventListener("pointerenter", pauseForPointer);
+        toast.addEventListener("pointerleave", resumeForPointer);
+        toast.addEventListener("focusin", pauseForFocus);
+        toast.addEventListener("focusout", resumeForFocus);
+        toast.dismissToast = dismiss;
+        if (options.actionLabel && typeof options.onAction === "function") {
+          const action = document.createElement("button");
+          action.type = "button";
+          action.textContent = options.actionLabel;
+          action.addEventListener("click", () => {
+            dismiss();
+            options.onAction();
+          });
+          toast.appendChild(action);
+        }
+
+        const activeToasts = [...els.toastRegion.children]
+          .filter((item) => !item.classList.contains("dismissing"));
+        if (activeToasts.length >= 3) {
+          const oldest = activeToasts[0];
+          if (typeof oldest.dismissToast === "function") oldest.dismissToast();
+          else oldest.remove();
+        }
+        els.toastRegion.appendChild(toast);
+        startTimer();
       }
 
       function assertExcelFileWithinSafeLimit(file) {
@@ -12909,15 +13189,6 @@ self.onmessage = (event) => {
         );
       }
 
-      function delimiterLabel(delimiter) {
-        return describeCsvDelimiter(delimiter);
-      }
-
-      function setProgress(progress, label) {
-        els.progressBar.style.transform = `scaleX(${Math.max(0, Math.min(1, progress))})`;
-        if (label) els.leftStatus.textContent = label;
-      }
-
       function resetXlsxConversionOffer() {
         state.xlsxConversion = null;
         els.xlsxConvertActions.hidden = true;
@@ -13003,354 +13274,96 @@ self.onmessage = (event) => {
         }
       }
 
-      function normalizeTextParts(content) {
-        return Array.isArray(content) ? content : [content];
-      }
-
-      function downloadText(filename, content, mime = "text/csv;charset=utf-8") {
-        const blob = new Blob(["\ufeff", ...normalizeTextParts(content)], { type: mime });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-      }
-
-      function downloadBinaryFile(filename, buffer, mime) {
-        const blob = new Blob([buffer], { type: mime });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-      }
-
-      // 拆分导出时逐份调用 showSaveFilePicker 会连弹 N 次系统对话框。支持目录选择的
-      // 浏览器改成选一次目录、写 N 个文件；不支持的仍然退回逐份保存。
-      async function pickExportDirectory() {
-        if (!window.showDirectoryPicker) return { directory: null, cancelled: false };
-        try {
-          const directory = await window.showDirectoryPicker({ id: "file-viewer-export", mode: "readwrite" });
-          return { directory, cancelled: false };
-        } catch (error) {
-          if (error?.name === "AbortError") return { directory: null, cancelled: true };
-          // 权限被拒或环境不支持：退回逐份保存，不要让导出直接失败
-          return { directory: null, cancelled: false };
+      function trapManagedDialogFocus(event) {
+        if (event.key !== "Tab") return;
+        const backdrop = getOpenManagedDialog();
+        if (!backdrop) return;
+        const focusable = [...backdrop.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        )].filter((element) => element.getClientRects().length);
+        if (!focusable.length) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
         }
       }
 
-      async function createDirectoryFileWritable(directory, filename) {
-        const handle = await directory.getFileHandle(filename, { create: true });
-        return handle.createWritable();
+      function setPopoverTransformOrigin(popover, anchorRect) {
+        if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
+        const rect = popover.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const x = Math.max(16, Math.min(rect.width - 16, anchorRect.left + anchorRect.width / 2 - rect.left));
+        const y = anchorRect.bottom <= rect.top + rect.height / 2 ? 0 : rect.height;
+        popover.style.setProperty("--popover-origin", `${x}px ${y}px`);
       }
 
-      async function saveTextFileToDirectory(directory, filename, content, mime = "text/csv;charset=utf-8") {
-        const parts = normalizeTextParts(content);
-        const writable = await createDirectoryFileWritable(directory, filename);
-        try {
-          await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
-          await writable.close();
-        } catch (error) {
-          if (writable.abort) await writable.abort().catch(() => {});
-          throw error;
+      function eventPathContains(event, element) {
+        if (!element) return false;
+        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+        return path.length ? path.includes(element) : element.contains(event.target);
+      }
+
+      // 一次 click 的 target 是 mousedown 与 mouseup 目标的最近共同祖先。在弹层里按下、
+      // 拖到弹层外面松手（划选文字、拖 resize 手柄都会这样），click 就落在弹层外面，
+      // 只看 click 会把它当成"点了外面"而把弹层关掉——拖得越快越容易越界。
+      // 因此要求 click 路径和 pointerdown 的落点**都**在给定元素之外，才算外部交互。
+      function isOutsideInteraction(event, ...elements) {
+        const targets = elements.filter(Boolean);
+        if (targets.some((element) => eventPathContains(event, element))) return false;
+        const origin = state.lastPointerDownTarget;
+        if (!(origin instanceof Node) || !origin.isConnected) return true;
+        return !targets.some((element) => element === origin || element.contains(origin));
+      }
+
+      // 与 isOutsideInteraction 配套：按选择器判断时，pointerdown 的落点也要一起看。
+      function interactionOriginMatches(selector) {
+        const origin = state.lastPointerDownTarget;
+        if (!(origin instanceof Element) || !origin.isConnected) return false;
+        return Boolean(origin.closest(selector));
+      }
+
+      function eventPathHasSelector(event, selector) {
+        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+        if (path.length) {
+          return path.some((node) => node instanceof Element && node.matches(selector));
         }
+        return event.target instanceof Element ? Boolean(event.target.closest(selector)) : false;
       }
 
-      async function saveBinaryFileToDirectory(directory, filename, buffer, mime) {
-        const writable = await createDirectoryFileWritable(directory, filename);
-        try {
-          await writable.write(new Blob([buffer], { type: mime }));
-          await writable.close();
-        } catch (error) {
-          if (writable.abort) await writable.abort().catch(() => {});
-          throw error;
+      function getOpenManagedDialog() {
+        return [els.recoveryDraftBackdrop, els.shortcutHelpBackdrop, els.commandPaletteBackdrop, els.modalBackdrop]
+          .find((backdrop) => backdrop.classList.contains("open")) || null;
+      }
+
+      function openManagedDialog(backdrop, initialFocus) {
+        if (!backdrop.classList.contains("open")) dialogReturnFocus.set(backdrop, document.activeElement);
+        backdrop.classList.add("open");
+        els.appRoot.inert = true;
+        requestAnimationFrame(() => initialFocus?.focus());
+      }
+
+      function closeManagedDialog(backdrop) {
+        if (!backdrop.classList.contains("open")) return;
+        backdrop.classList.remove("open");
+        const remainingDialog = getOpenManagedDialog();
+        els.appRoot.inert = Boolean(remainingDialog);
+        const returnFocus = dialogReturnFocus.get(backdrop);
+        dialogReturnFocus.delete(backdrop);
+        if (
+          returnFocus instanceof HTMLElement &&
+          returnFocus.isConnected &&
+          (!els.appRoot.inert || remainingDialog?.contains(returnFocus))
+        ) {
+          returnFocus.focus();
         }
-      }
-
-      async function saveBinaryFile(filename, buffer, mime) {
-        if (window.showSaveFilePicker) {
-          try {
-            const handle = await window.showSaveFilePicker({
-              suggestedName: filename,
-              types: [{ description: "Excel workbook", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }],
-            });
-            const writable = await handle.createWritable();
-            await writable.write(new Blob([buffer], { type: mime }));
-            await writable.close();
-            els.leftStatus.textContent = "已导出 XLSX 文件";
-            return;
-          } catch (error) {
-            if (error?.name === "AbortError") return;
-          }
-        }
-        downloadBinaryFile(filename, buffer, mime);
-      }
-
-      async function openTextFileWritable(filename) {
-        if (!window.showSaveFilePicker) return { writable: null, cancelled: false };
-        const options = {
-          suggestedName: filename,
-          types: [
-            {
-              description: "CSV file",
-              accept: { "text/csv": [".csv"] },
-            },
-          ],
-        };
-        if (state.sourceFileHandle) options.startIn = state.sourceFileHandle;
-        try {
-          const handle = await window.showSaveFilePicker(options);
-          return { writable: await handle.createWritable(), cancelled: false };
-        } catch (error) {
-          if (error?.name === "AbortError") return { writable: null, cancelled: true };
-          try {
-            const handle = await window.showSaveFilePicker({ suggestedName: filename });
-            return { writable: await handle.createWritable(), cancelled: false };
-          } catch (fallbackError) {
-            if (fallbackError?.name === "AbortError") return { writable: null, cancelled: true };
-            throw fallbackError;
-          }
-        }
-      }
-
-      async function saveTextFile(filename, content, mime = "text/csv;charset=utf-8") {
-        const parts = normalizeTextParts(content);
-        if (window.showSaveFilePicker) {
-          const options = {
-            suggestedName: filename,
-            types: [
-              {
-                description: "CSV file",
-                accept: { "text/csv": [".csv"] },
-              },
-            ],
-          };
-          if (state.sourceFileHandle) options.startIn = state.sourceFileHandle;
-          try {
-            const handle = await window.showSaveFilePicker(options);
-            const writable = await handle.createWritable();
-            await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
-            await writable.close();
-            els.leftStatus.textContent = "已导出文件";
-            return;
-          } catch (error) {
-            if (error && error.name === "AbortError") return;
-            try {
-              const handle = await window.showSaveFilePicker({ suggestedName: filename });
-              const writable = await handle.createWritable();
-              await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
-              await writable.close();
-              els.leftStatus.textContent = "已导出文件";
-              return;
-            } catch (fallbackError) {
-              if (fallbackError && fallbackError.name === "AbortError") return;
-            }
-          }
-        }
-        downloadText(filename, parts, mime);
-      }
-
-      function escapeHtml(value) {
-        return String(value == null ? "" : value)
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;")
-          .replaceAll("'", "&#39;");
-      }
-
-      function formatPlainClipboardCell(value) {
-        const text = String(value == null ? "" : value);
-        if (!/[\t\r\n"]/.test(text)) return text;
-        return `"${text.replaceAll('"', '""')}"`;
-      }
-
-      function showToast(message, options = {}) {
-        const toast = document.createElement("div");
-        toast.className = `toast${options.tone === "error" ? " error" : ""}`;
-        const text = document.createElement("span");
-        text.className = "toast-message";
-        text.textContent = message;
-        toast.appendChild(text);
-
-        const configuredDuration = Number(options.duration);
-        let remaining = Number.isFinite(configuredDuration)
-          ? Math.max(0, configuredDuration)
-          : options.tone === "error" ? 7000 : 3200;
-        let timer = 0;
-        let timerStartedAt = 0;
-        let pausedForPointer = false;
-        let pausedForFocus = false;
-        let dismissed = false;
-
-        const clearTimer = (updateRemaining = true) => {
-          if (!timer) return;
-          window.clearTimeout(timer);
-          timer = 0;
-          if (updateRemaining) remaining = Math.max(0, remaining - (performance.now() - timerStartedAt));
-        };
-
-        const shouldPauseTimer = () => document.hidden || pausedForPointer || pausedForFocus;
-
-        const dismiss = () => {
-          if (dismissed) return;
-          dismissed = true;
-          clearTimer(false);
-          document.removeEventListener("visibilitychange", syncTimer);
-          toast.classList.add("dismissing");
-          const remove = () => toast.remove();
-          toast.addEventListener("transitionend", remove, { once: true });
-          window.setTimeout(remove, 220);
-        };
-
-        const startTimer = () => {
-          if (dismissed || timer || shouldPauseTimer()) return;
-          if (remaining <= 0) {
-            dismiss();
-            return;
-          }
-          timerStartedAt = performance.now();
-          timer = window.setTimeout(() => {
-            timer = 0;
-            remaining = 0;
-            dismiss();
-          }, remaining);
-        };
-
-        function syncTimer() {
-          if (shouldPauseTimer()) clearTimer();
-          else startTimer();
-        }
-
-        const pauseForPointer = () => {
-          pausedForPointer = true;
-          syncTimer();
-        };
-        const resumeForPointer = () => {
-          pausedForPointer = false;
-          syncTimer();
-        };
-        const pauseForFocus = () => {
-          pausedForFocus = true;
-          syncTimer();
-        };
-        const resumeForFocus = (event) => {
-          pausedForFocus = Boolean(event.relatedTarget && toast.contains(event.relatedTarget));
-          syncTimer();
-        };
-
-        document.addEventListener("visibilitychange", syncTimer);
-        toast.addEventListener("pointerenter", pauseForPointer);
-        toast.addEventListener("pointerleave", resumeForPointer);
-        toast.addEventListener("focusin", pauseForFocus);
-        toast.addEventListener("focusout", resumeForFocus);
-        toast.dismissToast = dismiss;
-        if (options.actionLabel && typeof options.onAction === "function") {
-          const action = document.createElement("button");
-          action.type = "button";
-          action.textContent = options.actionLabel;
-          action.addEventListener("click", () => {
-            dismiss();
-            options.onAction();
-          });
-          toast.appendChild(action);
-        }
-
-        const activeToasts = [...els.toastRegion.children]
-          .filter((item) => !item.classList.contains("dismissing"));
-        if (activeToasts.length >= 3) {
-          const oldest = activeToasts[0];
-          if (typeof oldest.dismissToast === "function") oldest.dismissToast();
-          else oldest.remove();
-        }
-        els.toastRegion.appendChild(toast);
-        startTimer();
-      }
-
-      async function copyClipboardPayload(payload) {
-        if (navigator.clipboard?.write && window.ClipboardItem) {
-          try {
-            await navigator.clipboard.write([
-              new ClipboardItem({
-                "text/html": new Blob([payload.html], { type: "text/html" }),
-                "text/plain": new Blob([payload.plainText], { type: "text/plain" }),
-              }),
-            ]);
-            els.leftStatus.textContent = "已复制到剪贴板";
-            showToast("已复制选区到剪贴板");
-            return;
-          } catch (error) {
-            // Fall back to text-only copy below.
-          }
-        }
-        await copyText(payload.plainText);
-      }
-
-      async function copyText(text) {
-        try {
-          await navigator.clipboard.writeText(text);
-        } catch (error) {
-          const area = document.createElement("textarea");
-          area.value = text;
-          area.style.position = "fixed";
-          area.style.opacity = "0";
-          document.body.appendChild(area);
-          area.select();
-          document.execCommand("copy");
-          area.remove();
-        }
-        els.leftStatus.textContent = "已复制到剪贴板";
-        showToast("已复制到剪贴板");
-      }
-
-      function getVisibleColumnIndexes() {
-        const order = state.columnOrder.length ? state.columnOrder : state.headers.map((_, index) => index);
-        return order
-          .filter((index) => state.visibleColumns[index]);
-      }
-
-      function getCurrentRowHeight() {
-        return state.wrapCells ? WRAP_ROW_HEIGHT : ROW_HEIGHT;
-      }
-
-      function getCurrentHeaderHeight() {
-        return window.matchMedia("(max-width: 980px)").matches ? 44 : HEADER_HEIGHT;
-      }
-
-      function getTotalWidth() {
-        return (
-          ROW_NUMBER_WIDTH +
-          getVisibleColumnIndexes().reduce((sum, col) => sum + (state.columnWidths[col] || DEFAULT_COL_WIDTH), 0)
-        );
-      }
-
-      function summarize(value) {
-        const text = value == null ? "" : String(value);
-        if (text.length <= PREVIEW_LIMIT) return { text, isLong: false };
-        return {
-          text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, PREVIEW_LIMIT)}`,
-          isLong: true,
-        };
-      }
-
-      function rowMatches(row) {
-        const query = els.searchInput.value;
-        if (!query) return false;
-        const needle = normalizeForSearch(query, els.caseSensitiveInput.checked);
-        const selectedColumn = Number(els.searchColumnSelect.value);
-        if (selectedColumn >= 0) {
-          return normalizeForSearch(row[selectedColumn] || "", els.caseSensitiveInput.checked).includes(needle);
-        }
-        for (const cell of row) {
-          if (normalizeForSearch(cell, els.caseSensitiveInput.checked).includes(needle)) return true;
-        }
-        return false;
       }
 
       function getColumnUniqueValues(columnIndex) {
@@ -13386,14 +13399,7 @@ self.onmessage = (event) => {
       }
 
       function computeColumnUniqueValuesSync(columnIndex) {
-        const counts = new Map();
-        for (const row of state.rows) {
-          const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-          counts.set(value, (counts.get(value) || 0) + 1);
-        }
-        return [...counts.entries()]
-          .map(([value, count]) => ({ value, count }))
-          .sort((a, b) => compareCells(a.value, b.value));
+        return listColumnUniqueValues(state.rows.length, (rowIndex) => state.rows[rowIndex], columnIndex);
       }
 
       function shouldUseAsyncColumnUniqueValues(columnIndex) {
@@ -13418,6 +13424,27 @@ self.onmessage = (event) => {
           ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
           columnIndex,
         });
+      }
+
+      // 两个 Worker 的唯一值回执都走这里：完成、失败、被取消三条路径都要释放该列的 pending，
+      // 否则 requestColumnUniqueValues 会一直以为请求还在路上而拒绝重发。
+      function applyColumnValueReply(message) {
+        const type = String(message.type || "");
+        if (!type.startsWith("unique-values-")) return false;
+        const columnKey = String(message.columnIndex);
+        if (message.token !== state.columnValueTokens.get(columnKey)) return true;
+        state.columnValuePending.delete(columnKey);
+        state.columnValueTokens.delete(columnKey);
+        if (type === "unique-values-complete") {
+          state.columnValueCache.set(columnKey, message.values || []);
+          if (message.truncated) state.columnValueTruncated.add(columnKey);
+          else state.columnValueTruncated.delete(columnKey);
+        }
+        if (state.columnFilterMenu.columnIndex !== message.columnIndex) return true;
+        if (type === "unique-values-error") els.columnFilterSummary.textContent = `本列值统计失败：${message.message}`;
+        // 被取消时菜单还停在这一列，重新渲染会重新发起统计。
+        else renderColumnFilterValues();
+        return true;
       }
 
       function isColumnValuePending(columnIndex) {
@@ -13540,7 +13567,6 @@ self.onmessage = (event) => {
       function cloneColumnFilter(filter) {
         if (!filter) return null;
         const condition = normalizeColumnFilterCondition(filter.condition);
-        if (filter.allowedValues) return { mode: "include", values: new Set(filter.allowedValues), condition };
         return {
           mode: filter.mode === "exclude" ? "exclude" : filter.mode === "all" ? "all" : "include",
           values: new Set(filter.values || []),
@@ -13552,7 +13578,6 @@ self.onmessage = (event) => {
         const filter = getColumnFilter(columnIndex);
         if (!filter) return true;
         if (filter.mode === "all") return true;
-        if (filter.allowedValues) return filter.allowedValues.has(value);
         if (filter.mode === "exclude") return !filter.values.has(value);
         return filter.values.has(value);
       }
@@ -13561,7 +13586,6 @@ self.onmessage = (event) => {
         const filter = getColumnFilter(columnIndex);
         if (!filter) return allValues.length;
         if (filter.mode === "all") return allValues.length;
-        if (filter.allowedValues) return Math.min(filter.allowedValues.size, allValues.length);
         if (filter.mode === "exclude") return Math.max(0, allValues.length - filter.values.size);
         return Math.min(filter.values.size, allValues.length);
       }
@@ -13653,13 +13677,6 @@ self.onmessage = (event) => {
         normalizeColumnFilter(columnIndex, next, allValues);
       }
 
-      function getActiveColumnFilters() {
-        return Object.entries(state.columnFilters).map(([columnKey, filter]) => ({
-          columnIndex: Number(columnKey),
-          filter,
-        }));
-      }
-
       function clearColumnFilter(columnIndex) {
         if (columnIndex < 0) return;
         delete state.columnFilters[String(columnIndex)];
@@ -13669,23 +13686,6 @@ self.onmessage = (event) => {
       function clearAllColumnFilters() {
         state.columnFilters = {};
         state.duplicateFilters = new Set();
-      }
-
-      function rowPassesHiddenRows(rowIndex) {
-        return !state.hiddenRows.has(rowIndex);
-      }
-
-      function rebuildVisibleRowPositionMap() {
-        // 大文件模式不能给几百万行都建 Map，改为在 getVisibleRowPosition 里按需记忆少量查询结果。
-        state.largeRowPositionMemo = new Map();
-        if (isLargeDataMode()) {
-          state.rowPositionMap = new Map();
-          return;
-        }
-        state.rowPositionMap = new Map();
-        state.viewIndices.forEach((rowIndex, position) => {
-          state.rowPositionMap.set(rowIndex, position);
-        });
       }
 
       function appendActiveFilterChip(label, onRemove) {
@@ -13788,51 +13788,315 @@ self.onmessage = (event) => {
         updateExportPanel();
       }
 
-      function computeViewSync(request = getViewQueryRequest()) {
-        const query = els.searchInput.value;
-        const matchedOnly = els.matchedOnlyInput.checked;
-        const activeColumnFilters = getActiveColumnFilters();
-        const duplicateCounts = new Map();
-        for (const columnIndex of request.duplicateColumns || []) {
-          duplicateCounts.set(Number(columnIndex), new Map());
+      function excludeRows(rowIndexes, sourceLabel = "所选") {
+        const rowsToHide = [...new Set(rowIndexes || [])].filter((rowIndex) => Number.isInteger(rowIndex));
+        if (!rowsToHide.length) return;
+        const previousHiddenRows = new Set(state.hiddenRows);
+        for (const rowIndex of rowsToHide) {
+          state.hiddenRows.add(rowIndex);
         }
-        if (duplicateCounts.size) {
-          state.rows.forEach((row) => {
-            for (const [columnIndex, counts] of duplicateCounts) {
-              const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-              if (!value.trim()) continue;
-              counts.set(value, (counts.get(value) || 0) + 1);
-            }
+        recomputeView();
+        showToast(`已从${sourceLabel}中排除 ${rowsToHide.length.toLocaleString()} 行`, {
+          actionLabel: "撤销",
+          onAction: () => {
+            state.hiddenRows = previousHiddenRows;
+            recomputeView();
+          },
+        });
+      }
+
+      function getSelectedRowIndexes() {
+        const endpoints = getSelectionEndpoints();
+        if (!endpoints) return [];
+        return state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
+      }
+
+      function excludeSelectedRows() {
+        excludeRows(getSelectedRowIndexes());
+      }
+
+      function excludeSelectedRow() {
+        if (!state.selected) return;
+        excludeRows([state.selected.rowIndex], "当前视图");
+      }
+
+      function showHiddenRows() {
+        const previousHiddenRows = new Set(state.hiddenRows);
+        const restoredCount = previousHiddenRows.size;
+        state.hiddenRows = new Set();
+        recomputeView();
+        renderColumnFilterValues();
+        if (restoredCount) {
+          showToast(`已恢复 ${restoredCount.toLocaleString()} 个已排除行`, {
+            actionLabel: "撤销",
+            onAction: () => {
+              state.hiddenRows = previousHiddenRows;
+              recomputeView();
+            },
           });
         }
-        const matchedRows = [];
-        const viewIndices = [];
+      }
 
-        for (let index = 0; index < state.rows.length; index += 1) {
-          const row = state.rows[index];
-          if (!rowPassesHiddenRows(index)) continue;
-          if (!rowPassesColumnFilters(row, activeColumnFilters)) continue;
-          let passesDuplicateFilters = true;
-          for (const [columnIndex, counts] of duplicateCounts) {
-            const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-            if (!value.trim() || (counts.get(value) || 0) < 2) {
-              passesDuplicateFilters = false;
-              break;
-            }
+      function clearAllFilters() {
+        clearAllColumnFilters();
+        state.hiddenRows = new Set();
+        state.rowWindow = { mode: "all" };
+        state.sort = { column: -1, direction: "none" };
+        els.searchInput.value = "";
+        els.searchColumnSelect.value = "-1";
+        els.matchedOnlyInput.checked = false;
+        closeColumnFilterMenu();
+        closeRowFilterPopover();
+        recomputeView();
+        renderDetail();
+        showToast("已清除筛选、搜索和排序");
+      }
+
+      function getRowWindowSummary(rowWindow = state.rowWindow) {
+        const normalized = normalizeRowWindow(rowWindow);
+        if (normalized.mode === "first") return `当前保留前 ${normalized.count.toLocaleString()} 行`;
+        if (normalized.mode === "range") {
+          return `当前保留第 ${normalized.start.toLocaleString()}～${normalized.end.toLocaleString()} 行`;
+        }
+        return "当前保留全部结果";
+      }
+
+      function syncRowFilterDraftControls() {
+        const mode = els.rowFilterModeSelect.value;
+        els.rowFilterCountLabel.hidden = mode !== "first";
+        els.rowFilterRangeFields.hidden = mode !== "range";
+        els.rowFilterStatus.classList.remove("error");
+        if (mode === "first") {
+          const count = Math.floor(Number(els.rowFilterCountInput.value));
+          els.rowFilterStatus.textContent = Number.isFinite(count) && count > 0
+            ? `将保留当前结果的前 ${count.toLocaleString()} 行`
+            : "请输入大于 0 的行数";
+        } else if (mode === "range") {
+          const start = Math.floor(Number(els.rowFilterStartInput.value));
+          const end = Math.floor(Number(els.rowFilterEndInput.value));
+          els.rowFilterStatus.textContent = Number.isFinite(start) && Number.isFinite(end) && start > 0 && end >= start
+            ? `将保留当前结果的第 ${start.toLocaleString()}～${end.toLocaleString()} 行`
+            : "请输入有效范围，结束行不能小于起始行";
+        } else {
+          els.rowFilterStatus.textContent = "当前保留全部结果";
+        }
+      }
+
+      function syncRowFilterControls() {
+        const rowWindow = normalizeRowWindow(state.rowWindow);
+        els.rowFilterModeSelect.value = rowWindow.mode;
+        if (rowWindow.mode === "first") els.rowFilterCountInput.value = String(rowWindow.count);
+        if (rowWindow.mode === "range") {
+          els.rowFilterStartInput.value = String(rowWindow.start);
+          els.rowFilterEndInput.value = String(rowWindow.end);
+        }
+        syncRowFilterDraftControls();
+      }
+
+      function closeRowFilterPopover() {
+        els.rowFilterPopover.classList.remove("open");
+        els.rowFilterButton.setAttribute("aria-expanded", "false");
+      }
+
+      function openRowFilterPopover(anchor = els.rowFilterButton) {
+        if (els.rowFilterButton.disabled) return;
+        closeClipboardImportPopover();
+        closeAddColumnPopover();
+        closeConcatenateColumnPopover();
+        closeColumnFilterMenu();
+        closeExportPopover();
+        els.columnsPopover.classList.remove("open");
+        els.columnsButton.setAttribute("aria-expanded", "false");
+        syncRowFilterControls();
+        els.rowFilterPopover.classList.add("open");
+        els.rowFilterButton.setAttribute("aria-expanded", "true");
+        const rect = anchor.getBoundingClientRect();
+        const width = els.rowFilterPopover.offsetWidth || 360;
+        const height = els.rowFilterPopover.offsetHeight || 330;
+        els.rowFilterPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+        els.rowFilterPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
+        setPopoverTransformOrigin(els.rowFilterPopover, rect);
+        els.rowFilterModeSelect.focus();
+      }
+
+      function applyRowFilter() {
+        const mode = els.rowFilterModeSelect.value;
+        let next = { mode: "all" };
+        if (mode === "first") {
+          const count = Math.floor(Number(els.rowFilterCountInput.value));
+          if (!Number.isFinite(count) || count < 1) {
+            els.rowFilterStatus.textContent = "请输入大于 0 的行数";
+            els.rowFilterStatus.classList.add("error");
+            return;
           }
-          if (!passesDuplicateFilters) continue;
-          const hit = query ? rowMatches(row) : false;
-          if (hit) matchedRows.push(index);
-          if (!query || !matchedOnly || hit) viewIndices.push(index);
+          next = { mode: "first", count };
+        } else if (mode === "range") {
+          const start = Math.floor(Number(els.rowFilterStartInput.value));
+          const end = Math.floor(Number(els.rowFilterEndInput.value));
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start) {
+            els.rowFilterStatus.textContent = "请输入有效范围，结束行不能小于起始行";
+            els.rowFilterStatus.classList.add("error");
+            return;
+          }
+          next = { mode: "range", start, end };
         }
+        state.rowWindow = next;
+        recomputeView();
+        closeRowFilterPopover();
+        showToast(getRowWindowSummary(next));
+      }
 
-        if (state.sort.column >= 0 && state.sort.direction !== "none") {
-          const column = state.sort.column;
-          const direction = state.sort.direction === "asc" ? 1 : -1;
-          viewIndices.sort((a, b) => compareCells(state.rows[a][column], state.rows[b][column]) * direction);
+      function clearRowWindow() {
+        state.rowWindow = { mode: "all" };
+        recomputeView();
+        if (els.rowFilterPopover.classList.contains("open")) syncRowFilterControls();
+      }
+
+      function terminateQueryWorker() {
+        state.queryToken += 1;
+        if (state.queryWorker) state.queryWorker.terminate();
+        state.queryWorker = null;
+        state.queryWorkerReadyVersion = 0;
+        state.queryWorkerDirty = false;
+      }
+
+      function canUseQueryWorker() {
+        if (isLargeDataMode()) return true;
+        return Boolean(
+          state.queryWorker &&
+          state.queryWorkerReadyVersion === state.queryRowsVersion &&
+          !state.queryWorkerDirty,
+        );
+      }
+
+      function seedQueryWorker() {
+        terminateQueryWorker();
+        if (!state.rows.length) return;
+        const worker = createQueryWorker();
+        const version = state.queryRowsVersion + 1;
+        state.queryRowsVersion = version;
+        state.queryWorker = worker;
+        worker.onmessage = (event) => {
+          if (worker !== state.queryWorker) return;
+          const message = event.data || {};
+          if (message.version !== state.queryRowsVersion) return;
+          if (message.type === "ready") {
+            if (state.queryWorkerDirty) {
+              seedQueryWorker();
+              return;
+            }
+            state.queryWorkerReadyVersion = message.version;
+            recomputeView();
+            return;
+          }
+          if (message.type === "query-complete") {
+            if (message.token !== state.queryToken) return;
+            applyQueryResult(message.result || { viewIndices: [], matchedRows: [] });
+            return;
+          }
+          if (message.type === "query-error") {
+            if (message.token !== state.queryToken) return;
+            els.leftStatus.textContent = `筛选计算失败：${message.message}`;
+            applyQueryResult(computeViewSync());
+            return;
+          }
+          if (applyColumnValueReply(message)) return;
+          applyColumnProfileReply(message);
+        };
+        worker.postMessage({
+          kind: "set-data",
+          version,
+          chunks: state.rowChunks,
+          rowCount: state.rows.length,
+          chunkSize: ROW_CHUNK_SIZE,
+        });
+      }
+
+      function serializeActiveColumnFilters() {
+        return Object.entries(state.columnFilters).map(([columnKey, filter]) => {
+          const mode = filter.mode === "exclude" ? "exclude" : filter.mode === "all" ? "all" : "include";
+          const sourceValues = filter.values || new Set();
+          return {
+            columnIndex: Number(columnKey),
+            mode,
+            values: [...sourceValues],
+            condition: filter.condition ? { ...filter.condition } : null,
+          };
+        });
+      }
+
+      function getViewQueryRequest() {
+        return {
+          query: els.searchInput.value,
+          caseSensitive: els.caseSensitiveInput.checked,
+          selectedColumn: Number(els.searchColumnSelect.value),
+          matchedOnly: els.matchedOnlyInput.checked,
+          filters: serializeActiveColumnFilters(),
+          duplicateColumns: [...state.duplicateFilters],
+          hiddenRows: [...state.hiddenRows],
+          sort: { ...state.sort },
+          rowWindow: { ...state.rowWindow },
+        };
+      }
+
+      function patchQueryWorkerCells(changes) {
+        const normalized = (changes || [])
+          .filter((change) => Number.isInteger(change.rowIndex) && Number.isInteger(change.columnIndex))
+          .map((change) => ({
+            rowIndex: change.rowIndex,
+            columnIndex: change.columnIndex,
+            value: getDataCellValue(change.rowIndex, change.columnIndex) ?? "",
+          }));
+        if (!normalized.length) return;
+        state.queryToken += 1;
+        if (isLargeDataMode()) {
+          runLargeDataMutation("patch-cells", { changes: normalized }).catch((error) => {
+            els.leftStatus.textContent = `保存大文件编辑失败：${error.message}`;
+          });
+          return;
         }
+        if (!canUseQueryWorker()) {
+          state.queryWorkerDirty = Boolean(state.queryWorker);
+          return;
+        }
+        state.queryWorker.postMessage({
+          kind: "patch-cells",
+          version: state.queryRowsVersion,
+          changes: normalized,
+        });
+      }
 
-        return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows, request };
+      function runQueryInWorker(request) {
+        if (!canUseQueryWorker()) return false;
+        const token = state.queryToken + 1;
+        state.queryToken = token;
+        const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
+        worker.postMessage({
+          kind: "query",
+          token,
+          ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
+          request,
+        });
+        return true;
+      }
+
+      function rebuildVisibleRowPositionMap() {
+        // 大文件模式不能给几百万行都建 Map，改为在 getVisibleRowPosition 里按需记忆少量查询结果。
+        state.largeRowPositionMemo = new Map();
+        if (isLargeDataMode()) {
+          state.rowPositionMap = new Map();
+          return;
+        }
+        state.rowPositionMap = new Map();
+        state.viewIndices.forEach((rowIndex, position) => {
+          state.rowPositionMap.set(rowIndex, position);
+        });
+      }
+
+      function computeViewSync(request = getViewQueryRequest()) {
+        const getRow = (rowIndex) => state.rows[rowIndex];
+        return runViewQuery(request, state.rows.length, getRow, (columnIndex) =>
+          findDuplicateColumnValues(state.rows.length, getRow, columnIndex));
       }
 
       function applyQueryResult(result) {
@@ -13952,6 +14216,21 @@ self.onmessage = (event) => {
             renderColumnProfileError(error.message);
           }
         }, 0);
+      }
+
+      function applyColumnProfileReply(message) {
+        const type = String(message.type || "");
+        if (!type.startsWith("column-profile-")) return false;
+        const columnKey = String(message.columnIndex);
+        if (message.token !== state.columnProfileTokens.get(columnKey)) return true;
+        state.columnProfilePending.delete(columnKey);
+        state.columnProfileTokens.delete(columnKey);
+        if (type === "column-profile-complete") state.columnProfileCache.set(columnKey, message.profile);
+        if (state.detailMode !== "profile" || state.profileColumnIndex !== message.columnIndex) return true;
+        if (type === "column-profile-error") renderColumnProfileError(message.message);
+        // 被取消时面板还停在这一列，重新渲染会重新发起画像。
+        else renderColumnProfile();
+        return true;
       }
 
       function appendColumnProfileMetric(container, label, value, action = null) {
@@ -14210,6 +14489,36 @@ self.onmessage = (event) => {
         }
       }
 
+      function getVisibleColumnIndexes() {
+        const order = state.columnOrder.length ? state.columnOrder : state.headers.map((_, index) => index);
+        return order
+          .filter((index) => state.visibleColumns[index]);
+      }
+
+      function getCurrentRowHeight() {
+        return state.wrapCells ? WRAP_ROW_HEIGHT : ROW_HEIGHT;
+      }
+
+      function getCurrentHeaderHeight() {
+        return window.matchMedia("(max-width: 980px)").matches ? 44 : HEADER_HEIGHT;
+      }
+
+      function getTotalWidth() {
+        return (
+          ROW_NUMBER_WIDTH +
+          getVisibleColumnIndexes().reduce((sum, col) => sum + (state.columnWidths[col] || DEFAULT_COL_WIDTH), 0)
+        );
+      }
+
+      function summarize(value) {
+        const text = value == null ? "" : String(value);
+        if (text.length <= PREVIEW_LIMIT) return { text, isLong: false };
+        return {
+          text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, PREVIEW_LIMIT)}`,
+          isLong: true,
+        };
+      }
+
       function isDuplicateColumn(columnIndex) {
         return (state.issues.duplicateColumns || []).some((issue) => {
           if (Array.isArray(issue.columnIndexes)) return issue.columnIndexes.includes(columnIndex);
@@ -14294,19 +14603,6 @@ self.onmessage = (event) => {
         }
       }
 
-      function getEditedCellOriginalValue(rowIndex, columnIndex) {
-        return state.editedCells.get(getCellKey(rowIndex, columnIndex));
-      }
-
-      function syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue) {
-        const key = getCellKey(rowIndex, columnIndex);
-        if (String(nextValue ?? "") === String(originalValue ?? "")) {
-          state.editedCells.delete(key);
-        } else {
-          state.editedCells.set(key, String(originalValue ?? ""));
-        }
-      }
-
       function getManualHighlight(rowIndex, columnIndex) {
         return state.manualHighlights.get(getCellKey(rowIndex, columnIndex)) || "";
       }
@@ -14314,66 +14610,6 @@ self.onmessage = (event) => {
       function getManualHighlightClass(rowIndex, columnIndex) {
         const color = getManualHighlight(rowIndex, columnIndex);
         return color ? `manual-highlight-${color}` : "";
-      }
-
-      function syncEditSummary() {
-        els.editedCellCount.textContent = `已编辑 ${state.editedCells.size.toLocaleString()} 个 cell`;
-        els.editedCellCount.classList.toggle("warning", state.editedCells.size > 0);
-        els.undoLastActionButton.disabled = state.undoStack.length === 0;
-        els.redoLastActionButton.disabled = state.redoStack.length === 0;
-        syncPageLeaveGuard();
-      }
-
-      function pushEditHistory(entry) {
-        state.undoStack.push(entry);
-        if (state.undoStack.length > MAX_EDIT_HISTORY) state.undoStack.shift();
-        state.redoStack = [];
-        syncEditSummary();
-      }
-
-      function pushRedoHistory(entry) {
-        state.redoStack.push(entry);
-        if (state.redoStack.length > MAX_EDIT_HISTORY) state.redoStack.shift();
-        syncEditSummary();
-      }
-
-      function restoreUndoHistory(entry) {
-        state.undoStack.push(entry);
-        if (state.undoStack.length > MAX_EDIT_HISTORY) state.undoStack.shift();
-        syncEditSummary();
-      }
-
-      function reindexCellKeyMap(map, removedColumnIndex) {
-        const next = new Map();
-        for (const [key, value] of map.entries()) {
-          const [rowPart, columnPart] = key.split(":");
-          const columnIndex = Number(columnPart);
-          if (columnIndex === removedColumnIndex) continue;
-          const nextColumnIndex = columnIndex > removedColumnIndex ? columnIndex - 1 : columnIndex;
-          next.set(`${rowPart}:${nextColumnIndex}`, value);
-        }
-        return next;
-      }
-
-      function reindexEditHistory(history, removedColumnIndex) {
-        return history
-          .map((entry) => {
-            if (entry.type === "cell-batch-value") {
-              const changes = (entry.changes || [])
-                .filter((change) => change.columnIndex !== removedColumnIndex)
-                .map((change) =>
-                  change.columnIndex > removedColumnIndex
-                    ? { ...change, columnIndex: change.columnIndex - 1 }
-                    : change,
-                );
-              return changes.length ? { ...entry, changes } : null;
-            }
-            if (entry.columnIndex === removedColumnIndex) return null;
-            return entry.columnIndex > removedColumnIndex
-              ? { ...entry, columnIndex: entry.columnIndex - 1 }
-              : entry;
-          })
-          .filter(Boolean);
       }
 
       function applyCellMetaStyle(element, meta) {
@@ -15263,6 +15499,563 @@ self.onmessage = (event) => {
         document.body.style.cursor = "";
       }
 
+      function selectCell(rowIndex, columnIndex) {
+        if (!setFocusedCell(rowIndex, columnIndex)) return;
+        clearSelectionToSelected();
+        ensureCellVisible(rowIndex, columnIndex);
+        renderGrid();
+        renderDetail();
+        prefetchLargeCell(rowIndex, columnIndex);
+      }
+
+      function getSelectedValue() {
+        if (!state.selected) return "";
+        return getDataCellValue(state.selected.rowIndex, state.selected.columnIndex) ?? "";
+      }
+
+      function isEditingSelectedCell() {
+        const edit = state.cellEdit;
+        const selected = state.selected;
+        return Boolean(
+          edit &&
+            selected &&
+            edit.rowIndex === selected.rowIndex &&
+            edit.columnIndex === selected.columnIndex,
+        );
+      }
+
+      function hasPendingCellEditChange() {
+        const edit = state.cellEdit;
+        if (!edit) return false;
+        const currentValue = String(getDataCellValue(edit.rowIndex, edit.columnIndex) ?? "");
+        return String(edit.value ?? "") !== currentValue;
+      }
+
+      function syncCellEditControls(hasSelection, isEditing) {
+        els.detailSearchInput.disabled = isEditing;
+        els.copyCellButton.disabled = !hasSelection || isEditing;
+        els.openModalButton.disabled = !hasSelection || isEditing;
+        els.editCellButton.disabled = !hasSelection || isEditing;
+        els.highlightMenuButton.disabled = !hasSelection || isEditing;
+        if (els.highlightMenuButton.disabled) closeHighlightMenu();
+        els.highlightYellowOption.disabled = !hasSelection || isEditing;
+        els.highlightBlueOption.disabled = !hasSelection || isEditing;
+        els.highlightPinkOption.disabled = !hasSelection || isEditing;
+        els.clearHighlightOption.disabled = !hasSelection || isEditing;
+        els.editCellButton.hidden = isEditing;
+        els.saveCellEditButton.hidden = !isEditing;
+        els.cancelCellEditButton.hidden = !isEditing;
+        els.saveCellEditButton.disabled = !isEditing;
+      }
+
+      function renderCellEditor() {
+        const edit = state.cellEdit;
+        els.detailContent.innerHTML = "";
+        applyCellMetaStyle(els.detailContent, null);
+        const textarea = document.createElement("textarea");
+        textarea.id = "cellEditTextarea";
+        textarea.className = "detail-edit-textarea";
+        textarea.value = edit?.value ?? "";
+        textarea.addEventListener("input", () => {
+          if (state.cellEdit) state.cellEdit.value = textarea.value;
+          els.detailStatus.textContent = `${textarea.value.length.toLocaleString()} 字符 · 编辑中`;
+          scheduleRecoveryDraftSave();
+        });
+        textarea.addEventListener("keydown", (event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            saveCellEdit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            cancelCellEdit();
+          }
+        });
+        els.detailContent.appendChild(textarea);
+        requestAnimationFrame(() => textarea.focus());
+      }
+
+      function beginCellEdit() {
+        if (!state.selected) return;
+        if (isLargeDataMode() && !getDataRow(state.selected.rowIndex)) {
+          els.leftStatus.textContent = "正在读取单元格内容…";
+          prefetchLargeRows([state.selected.rowIndex]);
+          return;
+        }
+        state.cellEdit = {
+          rowIndex: state.selected.rowIndex,
+          columnIndex: state.selected.columnIndex,
+          value: getSelectedValue(),
+        };
+        state.detailVisibleChars = DETAIL_CHUNK;
+        state.detailVisibleStart = 0;
+        renderDetail();
+      }
+
+      function cancelCellEdit() {
+        if (!state.cellEdit) return;
+        state.cellEdit = null;
+        scheduleRecoveryDraftSave();
+        renderDetail();
+      }
+
+      function setCellValue(rowIndex, columnIndex, value, options = {}) {
+        if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
+        const row = getDataRow(rowIndex);
+        if ((!row && !isLargeDataMode()) || !hasDataRowIndex(rowIndex) || columnIndex < 0 || columnIndex >= state.headers.length) return false;
+        const nextValue = String(value ?? "");
+        // 批量预读可能淘汰缓存，写入和撤销历史共用预读时保留的真实原值。
+        const currentValue = String(options.previousValue ?? getDataCellValue(rowIndex, columnIndex) ?? "");
+        if (currentValue === nextValue) return false;
+        const key = getCellKey(rowIndex, columnIndex);
+        const originalValue = state.editedCells.has(key)
+          ? getEditedCellOriginalValue(rowIndex, columnIndex)
+          : currentValue;
+        // 大文件模式下编辑值归 largeData.editedValues 所有，整行缓存只是可能存在的展示副本。
+        if (row) row[columnIndex] = nextValue;
+        if (isLargeDataMode()) syncLargePreviewAfterCellChange(rowIndex, columnIndex, nextValue);
+        touchCellVersion(rowIndex, columnIndex);
+        syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue);
+        if (state.cellMeta?.size) state.cellMeta.delete(`${rowIndex}:${columnIndex}`);
+        if (options.invalidateCache !== false) {
+          invalidateColumnValueCache(columnIndex);
+          invalidateColumnProfileCache(columnIndex);
+        }
+        if (options.refreshIssues !== false) refreshIssuesAfterCellEdits(new Set([rowIndex]));
+        if (options.recordHistory !== false) {
+          pushEditHistory({
+            type: "cell-value",
+            rowIndex,
+            columnIndex,
+            previousValue: currentValue,
+            nextValue,
+          });
+        }
+        scheduleRecoveryDraftSave();
+        return true;
+      }
+
+      function getEditedCellOriginalValue(rowIndex, columnIndex) {
+        return state.editedCells.get(getCellKey(rowIndex, columnIndex));
+      }
+
+      function syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue) {
+        const key = getCellKey(rowIndex, columnIndex);
+        if (String(nextValue ?? "") === String(originalValue ?? "")) {
+          state.editedCells.delete(key);
+        } else {
+          state.editedCells.set(key, String(originalValue ?? ""));
+        }
+      }
+
+      function refreshAfterCellValueBatchChange(changes) {
+        if (!changes.length) {
+          syncEditSummary();
+          return;
+        }
+        const touchedRows = new Set();
+        const touchedColumns = new Set();
+        for (const change of changes) {
+          touchedRows.add(change.rowIndex);
+          touchedColumns.add(change.columnIndex);
+        }
+        for (const columnIndex of touchedColumns) {
+          invalidateColumnValueCache(columnIndex);
+          invalidateColumnProfileCache(columnIndex);
+        }
+        refreshIssuesAfterCellEdits(touchedRows);
+        patchQueryWorkerCells(changes);
+        recomputeView();
+        updateFileStats();
+        renderDetail();
+        renderModal();
+        syncEditSummary();
+        if (touchedColumns.has(state.columnFilterMenu.columnIndex)) renderColumnFilterValues();
+      }
+
+      function refreshAfterCellValueChange(rowIndex, columnIndex) {
+        patchQueryWorkerCells([{ rowIndex, columnIndex }]);
+        recomputeView();
+        updateFileStats();
+        renderDetail();
+        renderModal();
+        syncEditSummary();
+        if (state.columnFilterMenu.columnIndex === columnIndex) renderColumnFilterValues();
+      }
+
+      function saveCellEdit() {
+        if (!isEditingSelectedCell()) return;
+        const { rowIndex, columnIndex, value } = state.cellEdit;
+        const changed = setCellValue(rowIndex, columnIndex, value);
+        state.cellEdit = null;
+        if (changed) {
+          refreshAfterCellValueChange(rowIndex, columnIndex);
+          els.leftStatus.textContent = `已更新 R${rowIndex + 2}C${columnIndex + 1}`;
+        } else {
+          renderDetail();
+          els.leftStatus.textContent = "单元格内容未变化";
+        }
+      }
+
+      function focusOperationCell(rowIndex, columnIndex) {
+        if (!hasDataRowIndex(rowIndex) || columnIndex < 0 || columnIndex >= state.headers.length) return;
+        state.selected = { rowIndex, columnIndex };
+        state.detailMode = "cell";
+        clearSelectionToSelected();
+      }
+
+      function setManualHighlight(rowIndex, columnIndex, color, options = {}) {
+        if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
+        if (!hasDataRowIndex(rowIndex) || columnIndex < 0 || columnIndex >= state.headers.length) return false;
+        const nextColor = MANUAL_HIGHLIGHT_COLORS.has(color) ? color : "";
+        const key = getCellKey(rowIndex, columnIndex);
+        const previousColor = state.manualHighlights.get(key) || "";
+        if (previousColor === nextColor) return false;
+        if (nextColor) state.manualHighlights.set(key, nextColor);
+        else state.manualHighlights.delete(key);
+        if (options.recordHistory !== false) {
+          pushEditHistory({
+            type: "cell-highlight",
+            rowIndex,
+            columnIndex,
+            previousColor,
+            nextColor,
+          });
+        }
+        renderGrid();
+        renderDetail();
+        syncEditSummary();
+        return true;
+      }
+
+      // 这个菜单以前只靠 CSS `:hover` 显示。色块面板比"高亮"按钮宽、又挂在按钮下方，
+      // 斜着往色块移动时会穿过一块"按钮右边、面板上边"的死区：两个盒子都不在 hover 里，
+      // 面板立刻消失，鼠标移得越快越容易切到。改成和其它弹层一致的点击开合。
+      function closeHighlightMenu() {
+        els.highlightMenu.classList.remove("open");
+        els.highlightMenuButton.setAttribute("aria-expanded", "false");
+      }
+
+      function toggleHighlightMenu() {
+        if (els.highlightMenuButton.disabled) return;
+        const open = !els.highlightMenu.classList.contains("open");
+        els.highlightMenu.classList.toggle("open", open);
+        els.highlightMenuButton.setAttribute("aria-expanded", String(open));
+        if (open) els.highlightYellowOption.focus();
+      }
+
+      function applySelectedHighlight(color) {
+        closeHighlightMenu();
+        if (!state.selected) return false;
+        const { rowIndex, columnIndex } = state.selected;
+        const changed = setManualHighlight(rowIndex, columnIndex, color);
+        if (changed) {
+          const label = color ? "已设置高亮" : "已清除高亮";
+          els.leftStatus.textContent = `${label} R${rowIndex + 2}C${columnIndex + 1}`;
+        }
+        return changed;
+      }
+
+      function syncEditSummary() {
+        els.editedCellCount.textContent = `已编辑 ${state.editedCells.size.toLocaleString()} 个 cell`;
+        els.editedCellCount.classList.toggle("warning", state.editedCells.size > 0);
+        els.undoLastActionButton.disabled = state.undoStack.length === 0;
+        els.redoLastActionButton.disabled = state.redoStack.length === 0;
+        syncPageLeaveGuard();
+      }
+
+      function pushEditHistory(entry) {
+        state.undoStack.push(entry);
+        if (state.undoStack.length > MAX_EDIT_HISTORY) state.undoStack.shift();
+        state.redoStack = [];
+        syncEditSummary();
+      }
+
+      function pushRedoHistory(entry) {
+        state.redoStack.push(entry);
+        if (state.redoStack.length > MAX_EDIT_HISTORY) state.redoStack.shift();
+        syncEditSummary();
+      }
+
+      function restoreUndoHistory(entry) {
+        state.undoStack.push(entry);
+        if (state.undoStack.length > MAX_EDIT_HISTORY) state.undoStack.shift();
+        syncEditSummary();
+      }
+
+      function reindexCellKeyMap(map, removedColumnIndex) {
+        const next = new Map();
+        for (const [key, value] of map.entries()) {
+          const [rowPart, columnPart] = key.split(":");
+          const columnIndex = Number(columnPart);
+          if (columnIndex === removedColumnIndex) continue;
+          const nextColumnIndex = columnIndex > removedColumnIndex ? columnIndex - 1 : columnIndex;
+          next.set(`${rowPart}:${nextColumnIndex}`, value);
+        }
+        return next;
+      }
+
+      function reindexEditHistory(history, removedColumnIndex) {
+        return history
+          .map((entry) => {
+            if (entry.type === "cell-batch-value") {
+              const changes = (entry.changes || [])
+                .filter((change) => change.columnIndex !== removedColumnIndex)
+                .map((change) =>
+                  change.columnIndex > removedColumnIndex
+                    ? { ...change, columnIndex: change.columnIndex - 1 }
+                    : change,
+                );
+              return changes.length ? { ...entry, changes } : null;
+            }
+            if (entry.columnIndex === removedColumnIndex) return null;
+            return entry.columnIndex > removedColumnIndex
+              ? { ...entry, columnIndex: entry.columnIndex - 1 }
+              : entry;
+          })
+          .filter(Boolean);
+      }
+
+      function undoLastAction() {
+        const entry = state.undoStack.pop();
+        if (!entry) {
+          syncEditSummary();
+          return;
+        }
+        state.cellEdit = null;
+        const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
+        if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
+        if (entry.type === "cell-value") {
+          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.previousValue, { recordHistory: false });
+          refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
+          els.leftStatus.textContent = changed
+            ? `已撤回编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
+            : "没有可撤回的内容变化";
+        } else if (entry.type === "cell-batch-value") {
+          const changes = entry.changes || [];
+          const changedItems = [];
+          for (const change of changes) {
+            const changed = setCellValue(change.rowIndex, change.columnIndex, change.previousValue, {
+              recordHistory: false,
+              invalidateCache: false,
+              refreshIssues: false,
+            });
+            if (changed) changedItems.push(change);
+          }
+          refreshAfterCellValueBatchChange(changes);
+          els.leftStatus.textContent = changedItems.length
+            ? `已撤回粘贴 ${changedItems.length.toLocaleString()} 个 cell`
+            : "没有可撤回的粘贴变化";
+        } else if (entry.type === "cell-highlight") {
+          setManualHighlight(entry.rowIndex, entry.columnIndex, entry.previousColor, { recordHistory: false });
+          syncEditSummary();
+          els.leftStatus.textContent = `已撤回高亮 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`;
+        }
+        pushRedoHistory(entry);
+        syncEditSummary();
+      }
+
+      function redoLastAction() {
+        const entry = state.redoStack.pop();
+        if (!entry) {
+          syncEditSummary();
+          return;
+        }
+        state.cellEdit = null;
+        const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
+        if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
+        if (entry.type === "cell-value") {
+          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.nextValue, { recordHistory: false });
+          refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
+          els.leftStatus.textContent = changed
+            ? `已恢复编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
+            : "没有可恢复的内容变化";
+        } else if (entry.type === "cell-batch-value") {
+          const changes = entry.changes || [];
+          const changedItems = [];
+          for (const change of changes) {
+            const changed = setCellValue(change.rowIndex, change.columnIndex, change.nextValue, {
+              recordHistory: false,
+              invalidateCache: false,
+              refreshIssues: false,
+            });
+            if (changed) changedItems.push(change);
+          }
+          refreshAfterCellValueBatchChange(changes);
+          els.leftStatus.textContent = changedItems.length
+            ? `已恢复粘贴 ${changedItems.length.toLocaleString()} 个 cell`
+            : "没有可恢复的粘贴变化";
+        } else if (entry.type === "cell-highlight") {
+          setManualHighlight(entry.rowIndex, entry.columnIndex, entry.nextColor, { recordHistory: false });
+          syncEditSummary();
+          els.leftStatus.textContent = `已恢复高亮 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`;
+        }
+        restoreUndoHistory(entry);
+        syncEditSummary();
+      }
+
+      function renderSelectionToolbar() {
+        const endpoints = getSelectionEndpoints();
+        const hasSelection = Boolean(state.selected && endpoints && state.rows.length);
+        const isEditing = isEditingSelectedCell();
+        const showToolbar = hasSelection && !isEditing;
+        els.selectionToolbar.classList.toggle("visible", showToolbar);
+        els.selectionToolbar.setAttribute("aria-hidden", String(!showToolbar));
+        if (!hasSelection) return;
+
+        const rowCount = endpoints.endRowPosition - endpoints.startRowPosition + 1;
+        const columnCount = endpoints.endColumnPosition - endpoints.startColumnPosition + 1;
+        const cellCount = rowCount * columnCount;
+        const isSingleCell = cellCount === 1;
+        els.selectionToolbarStatus.textContent = isSingleCell
+          ? `R${state.selected.rowIndex + 2}C${state.selected.columnIndex + 1} · ${state.headers[state.selected.columnIndex] || "单元格"}`
+          : `${rowCount.toLocaleString()} 行 × ${columnCount.toLocaleString()} 列 · ${cellCount.toLocaleString()} 个单元格`;
+        els.selectionEditButton.disabled = !isSingleCell;
+        els.selectionHighlightButton.disabled = !isSingleCell;
+        els.selectionOpenButton.disabled = !isSingleCell;
+        els.selectionExcludeButton.disabled = rowCount < 1;
+      }
+
+      function renderDetail() {
+        syncDetailMode();
+        if (state.detailMode === "profile") {
+          renderSelectionToolbar();
+          syncEditSummary();
+          renderColumnProfile();
+          return;
+        }
+        const selected = state.selected;
+        const hasSelection = Boolean(selected);
+        const rawValue = selected ? getDataCellValue(selected.rowIndex, selected.columnIndex) : "";
+        const isLoadingLargeCell = Boolean(selected && isLargeDataMode() && rawValue === undefined);
+        const value = rawValue ?? "";
+        const isEditing = isEditingSelectedCell();
+        renderSelectionToolbar();
+        syncEditSummary();
+        syncCellEditControls(hasSelection, isEditing);
+        els.loadMoreDetailButton.disabled = !hasSelection || isEditing || state.detailVisibleStart + state.detailVisibleChars >= value.length;
+        els.loadMoreDetailButton.textContent = "下一页";
+        els.detailContent.classList.toggle("mono", els.monoInput.checked);
+        els.detailContent.classList.toggle("editing", isEditing);
+
+        if (!selected) {
+          state.cellEdit = null;
+          els.detailMeta.innerHTML = "";
+          applyCellMetaStyle(els.detailContent, null);
+          els.detailContent.textContent = "";
+          els.detailStatus.textContent = "未选择单元格";
+          return;
+        }
+
+        if (isLoadingLargeCell) {
+          applyCellMetaStyle(els.detailContent, null);
+          els.detailContent.textContent = "正在读取完整单元格内容…";
+          els.detailStatus.textContent = "读取中";
+          els.loadMoreDetailButton.disabled = true;
+          prefetchLargeCell(selected.rowIndex, selected.columnIndex, { modal: false });
+          return;
+        }
+
+        const cellMeta = getCellMeta(selected.rowIndex, selected.columnIndex);
+        const cellKey = getCellKey(selected.rowIndex, selected.columnIndex);
+        const manualHighlight = getManualHighlight(selected.rowIndex, selected.columnIndex);
+        els.detailMeta.innerHTML = "";
+        const metaItems = [
+          `行 ${selected.rowIndex + 2}`,
+          `列 ${selected.columnIndex + 1}`,
+          state.headers[selected.columnIndex] || "",
+          `${String(value).length.toLocaleString()} 字符`,
+          `${getLineCount(value).toLocaleString()} 行文本`,
+        ];
+        if (state.editedCells.has(cellKey)) metaItems.push("已编辑");
+        if (manualHighlight) metaItems.push(`高亮：${manualHighlight}`);
+        for (const item of metaItems) {
+          const pill = document.createElement("span");
+          pill.className = "pill";
+          pill.textContent = item;
+          els.detailMeta.appendChild(pill);
+        }
+
+        if (isEditing) {
+          renderCellEditor();
+          els.detailStatus.textContent = `${String(state.cellEdit.value).length.toLocaleString()} 字符 · 编辑中`;
+          els.leftStatus.textContent = `正在编辑 R${selected.rowIndex + 2}C${selected.columnIndex + 1}`;
+          return;
+        }
+
+        const occurrences = countOccurrences(value, els.detailSearchInput.value, els.caseSensitiveInput.checked);
+        renderTextContent(els.detailContent, value, els.detailSearchInput.value, state.detailVisibleChars, cellMeta, state.detailVisibleStart);
+        const detailEnd = Math.min(value.length, state.detailVisibleStart + state.detailVisibleChars);
+        els.detailStatus.textContent = `${(value.length ? state.detailVisibleStart + 1 : 0).toLocaleString()}～${detailEnd.toLocaleString()} / ${value.length.toLocaleString()} 字符 · 命中 ${occurrences.toLocaleString()}`;
+        els.leftStatus.textContent = `选中 R${selected.rowIndex + 2}C${selected.columnIndex + 1}`;
+      }
+
+      function renderModal() {
+        const cell = state.modalCell;
+        if (!cell) return;
+        const rawValue = getDataCellValue(cell.rowIndex, cell.columnIndex);
+        if (isLargeDataMode() && rawValue === undefined) {
+          els.modalContent.textContent = "正在读取完整单元格内容…";
+          els.modalStatus.textContent = "读取中";
+          els.loadMoreModalButton.disabled = true;
+          prefetchLargeCell(cell.rowIndex, cell.columnIndex, { detail: false, modal: true });
+          return;
+        }
+        const value = rawValue ?? "";
+        const cellMeta = getCellMeta(cell.rowIndex, cell.columnIndex);
+        const shown = String(value).slice(state.modalVisibleStart, state.modalVisibleStart + state.modalVisibleChars);
+        const format = resolveModalFormat(shown, cellMeta);
+        els.modalContent.classList.toggle("mono", els.modalMonoInput.checked);
+        els.modalTitle.textContent = `R${cell.rowIndex + 2}C${cell.columnIndex + 1} · ${state.headers[cell.columnIndex] || ""}`;
+        renderTextContent(els.modalContent, value, els.modalSearchInput.value, state.modalVisibleChars, cellMeta, state.modalVisibleStart);
+        renderModalParsedContent(shown, format, cellMeta);
+        const occurrences = countOccurrences(value, els.modalSearchInput.value, els.caseSensitiveInput.checked);
+        els.modalDetectedFormat.textContent = els.modalFormatSelect.value === "auto"
+          ? `自动：${MODAL_FORMAT_LABELS[format] || "纯文本"}`
+          : MODAL_FORMAT_LABELS[format] || "纯文本";
+        const modalEnd = Math.min(value.length, state.modalVisibleStart + state.modalVisibleChars);
+        els.modalStatus.textContent = `${(value.length ? state.modalVisibleStart + 1 : 0).toLocaleString()}～${modalEnd.toLocaleString()} / ${value.length.toLocaleString()} 字符 · 命中 ${occurrences.toLocaleString()}`;
+        els.loadMoreModalButton.disabled = state.modalVisibleStart + state.modalVisibleChars >= value.length;
+        els.loadMoreModalButton.textContent = "下一页";
+      }
+
+      function openModalForCell(rowIndex, columnIndex) {
+        state.modalCell = { rowIndex, columnIndex };
+        state.modalVisibleChars = MODAL_CHUNK;
+        state.modalVisibleStart = 0;
+        els.modalSearchInput.value = els.detailSearchInput.value;
+        els.modalFormatSelect.value = "auto";
+        els.modalViewer.style.removeProperty("--modal-source-width");
+        els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-width");
+        els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-height");
+        renderModal();
+        prefetchLargeCell(rowIndex, columnIndex, { detail: false, modal: true });
+        openManagedDialog(els.modalBackdrop, els.modalSearchInput);
+      }
+
+      function closeModal() {
+        closeManagedDialog(els.modalBackdrop);
+        state.modalCell = null;
+        state.modalSplitResize = null;
+        state.modalResize = null;
+      }
+
+      function openContextMenu(event, rowIndex, columnIndex) {
+        event.preventDefault();
+        selectCell(rowIndex, columnIndex);
+        els.contextMenu.style.left = `${Math.min(event.clientX, window.innerWidth - 190)}px`;
+        els.contextMenu.style.top = `${Math.min(event.clientY, window.innerHeight - 150)}px`;
+        els.contextMenu.classList.add("open");
+      }
+
+      function closeContextMenu() {
+        els.contextMenu.classList.remove("open");
+      }
+
+      function handleDocumentPointerDown(event) {
+        state.lastPointerDownTarget = event.target instanceof Node ? event.target : null;
+        if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
+      }
+
       function getDatasetRecoveryKey(file = state.file) {
         if (!file || !Number.isFinite(Number(file.lastModified))) return "";
         return [file.kind || "Table", file.name || "", file.size || 0, Number(file.lastModified), file.delimiter || ""].join("|");
@@ -15425,6 +16218,7 @@ self.onmessage = (event) => {
       }
 
       function flushRecoveryDraft() {
+        if (state.pendingRecoveryDraft?.key === state.datasetRecoveryKey) return;
         if (state.recoveryDraftSaveTimer) {
           clearTimeout(state.recoveryDraftSaveTimer);
           state.recoveryDraftSaveTimer = 0;
@@ -15436,6 +16230,7 @@ self.onmessage = (event) => {
       }
 
       function scheduleRecoveryDraftSave() {
+        if (state.pendingRecoveryDraft?.key === state.datasetRecoveryKey) return;
         syncPageLeaveGuard();
         if (state.recoveryDraftSaveTimer) clearTimeout(state.recoveryDraftSaveTimer);
         const datasetRecoveryKey = state.datasetRecoveryKey;
@@ -15473,19 +16268,33 @@ self.onmessage = (event) => {
         openManagedDialog(els.recoveryDraftBackdrop, els.restoreRecoveryDraftButton);
       }
 
-      function restoreRecoveryDraft() {
+      async function restoreRecoveryDraft() {
         const draft = state.pendingRecoveryDraft;
         if (!draft || draft.key !== state.datasetRecoveryKey) return;
+        const loadToken = state.loadToken;
+        const targets = draft.changes.filter((change) => hasDataRowIndex(change.rowIndex) &&
+          Number.isInteger(change.columnIndex) && change.columnIndex >= 0 && change.columnIndex < state.headers.length);
+        let previousValues;
+        try {
+          previousValues = await readDataCellValues(targets);
+        } catch (error) {
+          if (!isCurrentLoad(loadToken) || state.pendingRecoveryDraft !== draft) return;
+          els.leftStatus.textContent = `恢复草稿失败：${error.message}`;
+          els.recoveryDraftSummary.textContent = `恢复草稿失败：${error.message}。原草稿已保留，可重试或丢弃。`;
+          return;
+        }
+        if (!isCurrentLoad(loadToken) || !previousValues || state.pendingRecoveryDraft !== draft) return;
         const changes = [];
-        for (const change of draft.changes) {
-          if (!Number.isInteger(change.rowIndex) || !Number.isInteger(change.columnIndex)) continue;
+        for (const [index, change] of targets.entries()) {
           const changed = setCellValue(change.rowIndex, change.columnIndex, change.value, {
+            previousValue: previousValues[index],
             recordHistory: false,
             invalidateCache: false,
             refreshIssues: false,
           });
           if (changed) changes.push(change);
         }
+        closeRecoveryDraftDialog();
         if (changes.length) {
           refreshAfterCellValueBatchChange(changes);
           els.leftStatus.textContent = `已恢复 ${changes.length.toLocaleString()} 个未保存编辑`;
@@ -15493,7 +16302,6 @@ self.onmessage = (event) => {
           syncEditSummary();
           els.leftStatus.textContent = "恢复草稿中没有需要应用的编辑";
         }
-        closeRecoveryDraftDialog();
         scheduleRecoveryDraftSave();
       }
 
@@ -15508,20 +16316,6 @@ self.onmessage = (event) => {
         if (!hasWorkspaceRecoveryChanges()) return true;
         flushRecoveryDraft();
         return window.confirm("当前文件有未保存的编辑。继续加载新文件吗？这些编辑会保留为本浏览器中的恢复草稿。");
-      }
-
-      function selectCell(rowIndex, columnIndex) {
-        if (!setFocusedCell(rowIndex, columnIndex)) return;
-        clearSelectionToSelected();
-        ensureCellVisible(rowIndex, columnIndex);
-        renderGrid();
-        renderDetail();
-        prefetchLargeCell(rowIndex, columnIndex);
-      }
-
-      function getSelectedValue() {
-        if (!state.selected) return "";
-        return getDataCellValue(state.selected.rowIndex, state.selected.columnIndex) ?? "";
       }
 
       function selectionIncludesHeaders(range = state.selectionRange) {
@@ -15773,43 +16567,121 @@ self.onmessage = (event) => {
         }
 
         const anchor = { ...state.selected };
-        const changes = [];
+        const cells = [];
         for (let rowOffset = 0; rowOffset < writableRowCount; rowOffset += 1) {
           const rowIndex = state.viewIndices[startRowPosition + rowOffset];
           for (let columnOffset = 0; columnOffset < pastedColumnCount; columnOffset += 1) {
             const columnIndex = targetColumns[columnOffset];
-            const previousValue = String(getDataCellValue(rowIndex, columnIndex) ?? "");
             const nextValue = String(pastedRows[rowOffset]?.[columnOffset] ?? "");
+            cells.push({ rowIndex, columnIndex, nextValue });
+          }
+        }
+        const endRowIndex = state.viewIndices[startRowPosition + writableRowCount - 1];
+        const endColumnIndex = targetColumns[targetColumns.length - 1];
+        const applyValues = (previousValues) => {
+          const changes = [];
+          cells.forEach(({ rowIndex, columnIndex, nextValue }, index) => {
+            const previousValue = previousValues[index];
             const changed = setCellValue(rowIndex, columnIndex, nextValue, {
+              previousValue,
               recordHistory: false,
               invalidateCache: false,
               refreshIssues: false,
             });
-            if (changed) {
-              changes.push({ rowIndex, columnIndex, previousValue, nextValue });
-            }
+            if (changed) changes.push({ rowIndex, columnIndex, previousValue, nextValue });
+          });
+          selectCellRange(anchor.rowIndex, anchor.columnIndex, endRowIndex, endColumnIndex, { silent: true });
+          if (changes.length) {
+            pushEditHistory({ type: "cell-batch-value", changes });
+            refreshAfterCellValueBatchChange(changes);
+          } else {
+            renderGrid();
+            renderDetail();
+            syncEditSummary();
+          }
+
+          const truncatedRows = pastedRows.length - writableRowCount;
+          const baseStatus = `已粘贴 ${writableRowCount.toLocaleString()} 行 × ${pastedColumnCount.toLocaleString()} 列`;
+          const changeStatus = changes.length ? `，变更 ${changes.length.toLocaleString()} 个 cell` : "，内容未变化";
+          els.leftStatus.textContent = truncatedRows > 0
+            ? `${baseStatus}${changeStatus}，超出 ${truncatedRows.toLocaleString()} 行未写入`
+            : `${baseStatus}${changeStatus}`;
+        };
+        if (isLargeDataMode()) {
+          const loadToken = state.loadToken;
+          els.leftStatus.textContent = "正在读取粘贴目标的原始内容…";
+          readDataCellValues(cells).then((values) => {
+            if (!isCurrentLoad(loadToken)) return;
+            if (values) applyValues(values);
+            else els.leftStatus.textContent = "粘贴目标已更改，请重新粘贴";
+          }).catch((error) => {
+            if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `粘贴失败：${error.message}`;
+          });
+        } else {
+          applyValues(cells.map(({ rowIndex, columnIndex }) => String(getDataCellValue(rowIndex, columnIndex) ?? "")));
+        }
+        return true;
+      }
+
+      function formatPlainClipboardCell(value) {
+        const text = String(value == null ? "" : value);
+        if (!/[\t\r\n"]/.test(text)) return text;
+        return `"${text.replaceAll('"', '""')}"`;
+      }
+
+      async function copyClipboardPayload(payload) {
+        if (navigator.clipboard?.write && window.ClipboardItem) {
+          try {
+            await navigator.clipboard.write([
+              new ClipboardItem({
+                "text/html": new Blob([payload.html], { type: "text/html" }),
+                "text/plain": new Blob([payload.plainText], { type: "text/plain" }),
+              }),
+            ]);
+            els.leftStatus.textContent = "已复制到剪贴板";
+            showToast("已复制选区到剪贴板");
+            return;
+          } catch (error) {
+            // Fall back to text-only copy below.
           }
         }
+        await copyText(payload.plainText);
+      }
 
-        const endRowIndex = state.viewIndices[startRowPosition + writableRowCount - 1];
-        const endColumnIndex = targetColumns[targetColumns.length - 1];
-        selectCellRange(anchor.rowIndex, anchor.columnIndex, endRowIndex, endColumnIndex, { silent: true });
-        if (changes.length) {
-          pushEditHistory({ type: "cell-batch-value", changes });
-          refreshAfterCellValueBatchChange(changes);
-        } else {
-          renderGrid();
-          renderDetail();
-          syncEditSummary();
+      async function copyText(text) {
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch (error) {
+          const area = document.createElement("textarea");
+          area.value = text;
+          area.style.position = "fixed";
+          area.style.opacity = "0";
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand("copy");
+          area.remove();
         }
+        els.leftStatus.textContent = "已复制到剪贴板";
+        showToast("已复制到剪贴板");
+      }
 
-        const truncatedRows = pastedRows.length - writableRowCount;
-        const baseStatus = `已粘贴 ${writableRowCount.toLocaleString()} 行 × ${pastedColumnCount.toLocaleString()} 列`;
-        const changeStatus = changes.length ? `，变更 ${changes.length.toLocaleString()} 个 cell` : "，内容未变化";
-        els.leftStatus.textContent = truncatedRows > 0
-          ? `${baseStatus}${changeStatus}，超出 ${truncatedRows.toLocaleString()} 行未写入`
-          : `${baseStatus}${changeStatus}`;
-        return true;
+      async function copySelectedRow() {
+        if (!state.selected) return;
+        try {
+          const visibleColumns = getVisibleColumnIndexes();
+          const row = isLargeDataMode()
+            ? (await getLargeDataRows([state.selected.rowIndex]))[0]
+            : getDataRow(state.selected.rowIndex);
+          if (!row) return;
+          await copyText(visibleColumns.map((col) => row[col] || "").join("\t"));
+        } catch (error) {
+          els.leftStatus.textContent = `复制当前行失败：${error.message}`;
+        }
+      }
+
+      function copySelectedHeader() {
+        if (!state.selected) return;
+        copyText(state.headers[state.selected.columnIndex] || "");
       }
 
       function getLineCount(text) {
@@ -16165,567 +17037,6 @@ self.onmessage = (event) => {
         }
       }
 
-      function isEditingSelectedCell() {
-        const edit = state.cellEdit;
-        const selected = state.selected;
-        return Boolean(
-          edit &&
-            selected &&
-            edit.rowIndex === selected.rowIndex &&
-            edit.columnIndex === selected.columnIndex,
-        );
-      }
-
-      function hasPendingCellEditChange() {
-        const edit = state.cellEdit;
-        if (!edit) return false;
-        const currentValue = String(getDataCellValue(edit.rowIndex, edit.columnIndex) ?? "");
-        return String(edit.value ?? "") !== currentValue;
-      }
-
-      function syncCellEditControls(hasSelection, isEditing) {
-        els.detailSearchInput.disabled = isEditing;
-        els.copyCellButton.disabled = !hasSelection || isEditing;
-        els.openModalButton.disabled = !hasSelection || isEditing;
-        els.editCellButton.disabled = !hasSelection || isEditing;
-        els.highlightMenuButton.disabled = !hasSelection || isEditing;
-        if (els.highlightMenuButton.disabled) closeHighlightMenu();
-        els.highlightYellowOption.disabled = !hasSelection || isEditing;
-        els.highlightBlueOption.disabled = !hasSelection || isEditing;
-        els.highlightPinkOption.disabled = !hasSelection || isEditing;
-        els.clearHighlightOption.disabled = !hasSelection || isEditing;
-        els.editCellButton.hidden = isEditing;
-        els.saveCellEditButton.hidden = !isEditing;
-        els.cancelCellEditButton.hidden = !isEditing;
-        els.saveCellEditButton.disabled = !isEditing;
-      }
-
-      function renderCellEditor() {
-        const edit = state.cellEdit;
-        els.detailContent.innerHTML = "";
-        applyCellMetaStyle(els.detailContent, null);
-        const textarea = document.createElement("textarea");
-        textarea.id = "cellEditTextarea";
-        textarea.className = "detail-edit-textarea";
-        textarea.value = edit?.value ?? "";
-        textarea.addEventListener("input", () => {
-          if (state.cellEdit) state.cellEdit.value = textarea.value;
-          els.detailStatus.textContent = `${textarea.value.length.toLocaleString()} 字符 · 编辑中`;
-          scheduleRecoveryDraftSave();
-        });
-        textarea.addEventListener("keydown", (event) => {
-          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-            event.preventDefault();
-            saveCellEdit();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            cancelCellEdit();
-          }
-        });
-        els.detailContent.appendChild(textarea);
-        requestAnimationFrame(() => textarea.focus());
-      }
-
-      function beginCellEdit() {
-        if (!state.selected) return;
-        if (isLargeDataMode() && !getDataRow(state.selected.rowIndex)) {
-          els.leftStatus.textContent = "正在读取单元格内容…";
-          prefetchLargeRows([state.selected.rowIndex]);
-          return;
-        }
-        state.cellEdit = {
-          rowIndex: state.selected.rowIndex,
-          columnIndex: state.selected.columnIndex,
-          value: getSelectedValue(),
-        };
-        state.detailVisibleChars = DETAIL_CHUNK;
-        state.detailVisibleStart = 0;
-        renderDetail();
-      }
-
-      function cancelCellEdit() {
-        if (!state.cellEdit) return;
-        state.cellEdit = null;
-        scheduleRecoveryDraftSave();
-        renderDetail();
-      }
-
-      function setCellValue(rowIndex, columnIndex, value, options = {}) {
-        if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
-        const row = getDataRow(rowIndex);
-        if ((!row && !isLargeDataMode()) || !hasDataRowIndex(rowIndex) || columnIndex < 0 || columnIndex >= state.headers.length) return false;
-        const nextValue = String(value ?? "");
-        const currentValue = String(getDataCellValue(rowIndex, columnIndex) ?? "");
-        if (currentValue === nextValue) return false;
-        const key = getCellKey(rowIndex, columnIndex);
-        const originalValue = state.editedCells.has(key)
-          ? getEditedCellOriginalValue(rowIndex, columnIndex)
-          : currentValue;
-        if (isLargeDataMode() && row) row[columnIndex] = nextValue;
-        else state.rows[rowIndex][columnIndex] = nextValue;
-        if (isLargeDataMode()) syncLargePreviewAfterCellChange(rowIndex, columnIndex, nextValue);
-        touchCellVersion(rowIndex, columnIndex);
-        syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue);
-        if (state.cellMeta?.size) state.cellMeta.delete(`${rowIndex}:${columnIndex}`);
-        if (options.invalidateCache !== false) {
-          invalidateColumnValueCache(columnIndex);
-          invalidateColumnProfileCache(columnIndex);
-        }
-        if (options.refreshIssues !== false) refreshIssuesAfterCellEdits(new Set([rowIndex]));
-        if (options.recordHistory !== false) {
-          pushEditHistory({
-            type: "cell-value",
-            rowIndex,
-            columnIndex,
-            previousValue: currentValue,
-            nextValue,
-          });
-        }
-        scheduleRecoveryDraftSave();
-        return true;
-      }
-
-      function refreshAfterCellValueBatchChange(changes) {
-        if (!changes.length) {
-          syncEditSummary();
-          return;
-        }
-        const touchedRows = new Set();
-        const touchedColumns = new Set();
-        for (const change of changes) {
-          touchedRows.add(change.rowIndex);
-          touchedColumns.add(change.columnIndex);
-        }
-        for (const columnIndex of touchedColumns) {
-          invalidateColumnValueCache(columnIndex);
-          invalidateColumnProfileCache(columnIndex);
-        }
-        refreshIssuesAfterCellEdits(touchedRows);
-        patchQueryWorkerCells(changes);
-        recomputeView();
-        updateFileStats();
-        renderDetail();
-        renderModal();
-        syncEditSummary();
-        if (touchedColumns.has(state.columnFilterMenu.columnIndex)) renderColumnFilterValues();
-      }
-
-      function refreshAfterCellValueChange(rowIndex, columnIndex) {
-        patchQueryWorkerCells([{ rowIndex, columnIndex }]);
-        recomputeView();
-        updateFileStats();
-        renderDetail();
-        renderModal();
-        syncEditSummary();
-        if (state.columnFilterMenu.columnIndex === columnIndex) renderColumnFilterValues();
-      }
-
-      function saveCellEdit() {
-        if (!isEditingSelectedCell()) return;
-        const { rowIndex, columnIndex, value } = state.cellEdit;
-        const changed = setCellValue(rowIndex, columnIndex, value);
-        state.cellEdit = null;
-        if (changed) {
-          refreshAfterCellValueChange(rowIndex, columnIndex);
-          els.leftStatus.textContent = `已更新 R${rowIndex + 2}C${columnIndex + 1}`;
-        } else {
-          renderDetail();
-          els.leftStatus.textContent = "单元格内容未变化";
-        }
-      }
-
-      function focusOperationCell(rowIndex, columnIndex) {
-        if (!hasDataRowIndex(rowIndex) || columnIndex < 0 || columnIndex >= state.headers.length) return;
-        state.selected = { rowIndex, columnIndex };
-        state.detailMode = "cell";
-        clearSelectionToSelected();
-      }
-
-      function setManualHighlight(rowIndex, columnIndex, color, options = {}) {
-        if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
-        if (!hasDataRowIndex(rowIndex) || columnIndex < 0 || columnIndex >= state.headers.length) return false;
-        const nextColor = MANUAL_HIGHLIGHT_COLORS.has(color) ? color : "";
-        const key = getCellKey(rowIndex, columnIndex);
-        const previousColor = state.manualHighlights.get(key) || "";
-        if (previousColor === nextColor) return false;
-        if (nextColor) state.manualHighlights.set(key, nextColor);
-        else state.manualHighlights.delete(key);
-        if (options.recordHistory !== false) {
-          pushEditHistory({
-            type: "cell-highlight",
-            rowIndex,
-            columnIndex,
-            previousColor,
-            nextColor,
-          });
-        }
-        renderGrid();
-        renderDetail();
-        syncEditSummary();
-        return true;
-      }
-
-      // 这个菜单以前只靠 CSS `:hover` 显示。色块面板比"高亮"按钮宽、又挂在按钮下方，
-      // 斜着往色块移动时会穿过一块"按钮右边、面板上边"的死区：两个盒子都不在 hover 里，
-      // 面板立刻消失，鼠标移得越快越容易切到。改成和其它弹层一致的点击开合。
-      function closeHighlightMenu() {
-        els.highlightMenu.classList.remove("open");
-        els.highlightMenuButton.setAttribute("aria-expanded", "false");
-      }
-
-      function toggleHighlightMenu() {
-        if (els.highlightMenuButton.disabled) return;
-        const open = !els.highlightMenu.classList.contains("open");
-        els.highlightMenu.classList.toggle("open", open);
-        els.highlightMenuButton.setAttribute("aria-expanded", String(open));
-        if (open) els.highlightYellowOption.focus();
-      }
-
-      function applySelectedHighlight(color) {
-        closeHighlightMenu();
-        if (!state.selected) return false;
-        const { rowIndex, columnIndex } = state.selected;
-        const changed = setManualHighlight(rowIndex, columnIndex, color);
-        if (changed) {
-          const label = color ? "已设置高亮" : "已清除高亮";
-          els.leftStatus.textContent = `${label} R${rowIndex + 2}C${columnIndex + 1}`;
-        }
-        return changed;
-      }
-
-      function undoLastAction() {
-        const entry = state.undoStack.pop();
-        if (!entry) {
-          syncEditSummary();
-          return;
-        }
-        state.cellEdit = null;
-        const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
-        if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
-        if (entry.type === "cell-value") {
-          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.previousValue, { recordHistory: false });
-          refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
-          els.leftStatus.textContent = changed
-            ? `已撤回编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
-            : "没有可撤回的内容变化";
-        } else if (entry.type === "cell-batch-value") {
-          const changes = entry.changes || [];
-          const changedItems = [];
-          for (const change of changes) {
-            const changed = setCellValue(change.rowIndex, change.columnIndex, change.previousValue, {
-              recordHistory: false,
-              invalidateCache: false,
-              refreshIssues: false,
-            });
-            if (changed) changedItems.push(change);
-          }
-          refreshAfterCellValueBatchChange(changes);
-          els.leftStatus.textContent = changedItems.length
-            ? `已撤回粘贴 ${changedItems.length.toLocaleString()} 个 cell`
-            : "没有可撤回的粘贴变化";
-        } else if (entry.type === "cell-highlight") {
-          setManualHighlight(entry.rowIndex, entry.columnIndex, entry.previousColor, { recordHistory: false });
-          syncEditSummary();
-          els.leftStatus.textContent = `已撤回高亮 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`;
-        }
-        pushRedoHistory(entry);
-        syncEditSummary();
-      }
-
-      function redoLastAction() {
-        const entry = state.redoStack.pop();
-        if (!entry) {
-          syncEditSummary();
-          return;
-        }
-        state.cellEdit = null;
-        const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
-        if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
-        if (entry.type === "cell-value") {
-          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.nextValue, { recordHistory: false });
-          refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
-          els.leftStatus.textContent = changed
-            ? `已恢复编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
-            : "没有可恢复的内容变化";
-        } else if (entry.type === "cell-batch-value") {
-          const changes = entry.changes || [];
-          const changedItems = [];
-          for (const change of changes) {
-            const changed = setCellValue(change.rowIndex, change.columnIndex, change.nextValue, {
-              recordHistory: false,
-              invalidateCache: false,
-              refreshIssues: false,
-            });
-            if (changed) changedItems.push(change);
-          }
-          refreshAfterCellValueBatchChange(changes);
-          els.leftStatus.textContent = changedItems.length
-            ? `已恢复粘贴 ${changedItems.length.toLocaleString()} 个 cell`
-            : "没有可恢复的粘贴变化";
-        } else if (entry.type === "cell-highlight") {
-          setManualHighlight(entry.rowIndex, entry.columnIndex, entry.nextColor, { recordHistory: false });
-          syncEditSummary();
-          els.leftStatus.textContent = `已恢复高亮 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`;
-        }
-        restoreUndoHistory(entry);
-        syncEditSummary();
-      }
-
-      function renderSelectionToolbar() {
-        const endpoints = getSelectionEndpoints();
-        const hasSelection = Boolean(state.selected && endpoints && state.rows.length);
-        const isEditing = isEditingSelectedCell();
-        const showToolbar = hasSelection && !isEditing;
-        els.selectionToolbar.classList.toggle("visible", showToolbar);
-        els.selectionToolbar.setAttribute("aria-hidden", String(!showToolbar));
-        if (!hasSelection) return;
-
-        const rowCount = endpoints.endRowPosition - endpoints.startRowPosition + 1;
-        const columnCount = endpoints.endColumnPosition - endpoints.startColumnPosition + 1;
-        const cellCount = rowCount * columnCount;
-        const isSingleCell = cellCount === 1;
-        els.selectionToolbarStatus.textContent = isSingleCell
-          ? `R${state.selected.rowIndex + 2}C${state.selected.columnIndex + 1} · ${state.headers[state.selected.columnIndex] || "单元格"}`
-          : `${rowCount.toLocaleString()} 行 × ${columnCount.toLocaleString()} 列 · ${cellCount.toLocaleString()} 个单元格`;
-        els.selectionEditButton.disabled = !isSingleCell;
-        els.selectionHighlightButton.disabled = !isSingleCell;
-        els.selectionOpenButton.disabled = !isSingleCell;
-        els.selectionExcludeButton.disabled = rowCount < 1;
-      }
-
-      function renderDetail() {
-        syncDetailMode();
-        if (state.detailMode === "profile") {
-          renderSelectionToolbar();
-          syncEditSummary();
-          renderColumnProfile();
-          return;
-        }
-        const selected = state.selected;
-        const hasSelection = Boolean(selected);
-        const rawValue = selected ? getDataCellValue(selected.rowIndex, selected.columnIndex) : "";
-        const isLoadingLargeCell = Boolean(selected && isLargeDataMode() && rawValue === undefined);
-        const value = rawValue ?? "";
-        const isEditing = isEditingSelectedCell();
-        renderSelectionToolbar();
-        syncEditSummary();
-        syncCellEditControls(hasSelection, isEditing);
-        els.loadMoreDetailButton.disabled = !hasSelection || isEditing || state.detailVisibleStart + state.detailVisibleChars >= value.length;
-        els.loadMoreDetailButton.textContent = "下一页";
-        els.detailContent.classList.toggle("mono", els.monoInput.checked);
-        els.detailContent.classList.toggle("editing", isEditing);
-
-        if (!selected) {
-          state.cellEdit = null;
-          els.detailMeta.innerHTML = "";
-          applyCellMetaStyle(els.detailContent, null);
-          els.detailContent.textContent = "";
-          els.detailStatus.textContent = "未选择单元格";
-          return;
-        }
-
-        if (isLoadingLargeCell) {
-          applyCellMetaStyle(els.detailContent, null);
-          els.detailContent.textContent = "正在读取完整单元格内容…";
-          els.detailStatus.textContent = "读取中";
-          els.loadMoreDetailButton.disabled = true;
-          prefetchLargeCell(selected.rowIndex, selected.columnIndex, { modal: false });
-          return;
-        }
-
-        const cellMeta = getCellMeta(selected.rowIndex, selected.columnIndex);
-        const cellKey = getCellKey(selected.rowIndex, selected.columnIndex);
-        const manualHighlight = getManualHighlight(selected.rowIndex, selected.columnIndex);
-        els.detailMeta.innerHTML = "";
-        const metaItems = [
-          `行 ${selected.rowIndex + 2}`,
-          `列 ${selected.columnIndex + 1}`,
-          state.headers[selected.columnIndex] || "",
-          `${String(value).length.toLocaleString()} 字符`,
-          `${getLineCount(value).toLocaleString()} 行文本`,
-        ];
-        if (state.editedCells.has(cellKey)) metaItems.push("已编辑");
-        if (manualHighlight) metaItems.push(`高亮：${manualHighlight}`);
-        for (const item of metaItems) {
-          const pill = document.createElement("span");
-          pill.className = "pill";
-          pill.textContent = item;
-          els.detailMeta.appendChild(pill);
-        }
-
-        if (isEditing) {
-          renderCellEditor();
-          els.detailStatus.textContent = `${String(state.cellEdit.value).length.toLocaleString()} 字符 · 编辑中`;
-          els.leftStatus.textContent = `正在编辑 R${selected.rowIndex + 2}C${selected.columnIndex + 1}`;
-          return;
-        }
-
-        const occurrences = countOccurrences(value, els.detailSearchInput.value, els.caseSensitiveInput.checked);
-        renderTextContent(els.detailContent, value, els.detailSearchInput.value, state.detailVisibleChars, cellMeta, state.detailVisibleStart);
-        const detailEnd = Math.min(value.length, state.detailVisibleStart + state.detailVisibleChars);
-        els.detailStatus.textContent = `${(value.length ? state.detailVisibleStart + 1 : 0).toLocaleString()}～${detailEnd.toLocaleString()} / ${value.length.toLocaleString()} 字符 · 命中 ${occurrences.toLocaleString()}`;
-        els.leftStatus.textContent = `选中 R${selected.rowIndex + 2}C${selected.columnIndex + 1}`;
-      }
-
-      function renderModal() {
-        const cell = state.modalCell;
-        if (!cell) return;
-        const rawValue = getDataCellValue(cell.rowIndex, cell.columnIndex);
-        if (isLargeDataMode() && rawValue === undefined) {
-          els.modalContent.textContent = "正在读取完整单元格内容…";
-          els.modalStatus.textContent = "读取中";
-          els.loadMoreModalButton.disabled = true;
-          prefetchLargeCell(cell.rowIndex, cell.columnIndex, { detail: false, modal: true });
-          return;
-        }
-        const value = rawValue ?? "";
-        const cellMeta = getCellMeta(cell.rowIndex, cell.columnIndex);
-        const shown = String(value).slice(state.modalVisibleStart, state.modalVisibleStart + state.modalVisibleChars);
-        const format = resolveModalFormat(shown, cellMeta);
-        els.modalContent.classList.toggle("mono", els.modalMonoInput.checked);
-        els.modalTitle.textContent = `R${cell.rowIndex + 2}C${cell.columnIndex + 1} · ${state.headers[cell.columnIndex] || ""}`;
-        renderTextContent(els.modalContent, value, els.modalSearchInput.value, state.modalVisibleChars, cellMeta, state.modalVisibleStart);
-        renderModalParsedContent(shown, format, cellMeta);
-        const occurrences = countOccurrences(value, els.modalSearchInput.value, els.caseSensitiveInput.checked);
-        els.modalDetectedFormat.textContent = els.modalFormatSelect.value === "auto"
-          ? `自动：${MODAL_FORMAT_LABELS[format] || "纯文本"}`
-          : MODAL_FORMAT_LABELS[format] || "纯文本";
-        const modalEnd = Math.min(value.length, state.modalVisibleStart + state.modalVisibleChars);
-        els.modalStatus.textContent = `${(value.length ? state.modalVisibleStart + 1 : 0).toLocaleString()}～${modalEnd.toLocaleString()} / ${value.length.toLocaleString()} 字符 · 命中 ${occurrences.toLocaleString()}`;
-        els.loadMoreModalButton.disabled = state.modalVisibleStart + state.modalVisibleChars >= value.length;
-        els.loadMoreModalButton.textContent = "下一页";
-      }
-
-      function openModalForCell(rowIndex, columnIndex) {
-        state.modalCell = { rowIndex, columnIndex };
-        state.modalVisibleChars = MODAL_CHUNK;
-        state.modalVisibleStart = 0;
-        els.modalSearchInput.value = els.detailSearchInput.value;
-        els.modalFormatSelect.value = "auto";
-        els.modalViewer.style.removeProperty("--modal-source-width");
-        els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-width");
-        els.modalBackdrop.querySelector(".modal").style.removeProperty("--modal-height");
-        renderModal();
-        prefetchLargeCell(rowIndex, columnIndex, { detail: false, modal: true });
-        openManagedDialog(els.modalBackdrop, els.modalSearchInput);
-      }
-
-      function closeModal() {
-        closeManagedDialog(els.modalBackdrop);
-        state.modalCell = null;
-        state.modalSplitResize = null;
-        state.modalResize = null;
-      }
-
-      function openContextMenu(event, rowIndex, columnIndex) {
-        event.preventDefault();
-        selectCell(rowIndex, columnIndex);
-        els.contextMenu.style.left = `${Math.min(event.clientX, window.innerWidth - 190)}px`;
-        els.contextMenu.style.top = `${Math.min(event.clientY, window.innerHeight - 150)}px`;
-        els.contextMenu.classList.add("open");
-      }
-
-      function closeContextMenu() {
-        els.contextMenu.classList.remove("open");
-      }
-
-      function handleDocumentPointerDown(event) {
-        state.lastPointerDownTarget = event.target instanceof Node ? event.target : null;
-        if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
-      }
-
-      function eventPathContains(event, element) {
-        if (!element) return false;
-        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-        return path.length ? path.includes(element) : element.contains(event.target);
-      }
-
-      // 一次 click 的 target 是 mousedown 与 mouseup 目标的最近共同祖先。在弹层里按下、
-      // 拖到弹层外面松手（划选文字、拖 resize 手柄都会这样），click 就落在弹层外面，
-      // 只看 click 会把它当成"点了外面"而把弹层关掉——拖得越快越容易越界。
-      // 因此要求 click 路径和 pointerdown 的落点**都**在给定元素之外，才算外部交互。
-      function isOutsideInteraction(event, ...elements) {
-        const targets = elements.filter(Boolean);
-        if (targets.some((element) => eventPathContains(event, element))) return false;
-        const origin = state.lastPointerDownTarget;
-        if (!(origin instanceof Node) || !origin.isConnected) return true;
-        return !targets.some((element) => element === origin || element.contains(origin));
-      }
-
-      // 与 isOutsideInteraction 配套：按选择器判断时，pointerdown 的落点也要一起看。
-      function interactionOriginMatches(selector) {
-        const origin = state.lastPointerDownTarget;
-        if (!(origin instanceof Element) || !origin.isConnected) return false;
-        return Boolean(origin.closest(selector));
-      }
-
-      function eventPathHasSelector(event, selector) {
-        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-        if (path.length) {
-          return path.some((node) => node instanceof Element && node.matches(selector));
-        }
-        return event.target instanceof Element ? Boolean(event.target.closest(selector)) : false;
-      }
-
-      function getOpenManagedDialog() {
-        return [els.recoveryDraftBackdrop, els.shortcutHelpBackdrop, els.commandPaletteBackdrop, els.modalBackdrop]
-          .find((backdrop) => backdrop.classList.contains("open")) || null;
-      }
-
-      function openManagedDialog(backdrop, initialFocus) {
-        if (!backdrop.classList.contains("open")) dialogReturnFocus.set(backdrop, document.activeElement);
-        backdrop.classList.add("open");
-        els.appRoot.inert = true;
-        requestAnimationFrame(() => initialFocus?.focus());
-      }
-
-      function closeManagedDialog(backdrop) {
-        if (!backdrop.classList.contains("open")) return;
-        backdrop.classList.remove("open");
-        const remainingDialog = getOpenManagedDialog();
-        els.appRoot.inert = Boolean(remainingDialog);
-        const returnFocus = dialogReturnFocus.get(backdrop);
-        dialogReturnFocus.delete(backdrop);
-        if (
-          returnFocus instanceof HTMLElement &&
-          returnFocus.isConnected &&
-          (!els.appRoot.inert || remainingDialog?.contains(returnFocus))
-        ) {
-          returnFocus.focus();
-        }
-      }
-
-      function trapManagedDialogFocus(event) {
-        if (event.key !== "Tab") return;
-        const backdrop = getOpenManagedDialog();
-        if (!backdrop) return;
-        const focusable = [...backdrop.querySelectorAll(
-          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        )].filter((element) => element.getClientRects().length);
-        if (!focusable.length) {
-          event.preventDefault();
-          return;
-        }
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-
-      function setPopoverTransformOrigin(popover, anchorRect) {
-        if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
-        const rect = popover.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        const x = Math.max(16, Math.min(rect.width - 16, anchorRect.left + anchorRect.width / 2 - rect.left));
-        const y = anchorRect.bottom <= rect.top + rect.height / 2 ? 0 : rect.height;
-        popover.style.setProperty("--popover-origin", `${x}px ${y}px`);
-      }
-
       function closeColumnFilterMenu() {
         els.columnFilterPopover.classList.remove("open");
         els.columnFilterBackdrop.classList.remove("open");
@@ -16924,70 +17235,6 @@ self.onmessage = (event) => {
       function hideRowsByCurrentColumnFilter() {
         excludeRows(state.viewIndices, "当前结果");
         closeColumnFilterMenu();
-      }
-
-      function excludeRows(rowIndexes, sourceLabel = "所选") {
-        const rowsToHide = [...new Set(rowIndexes || [])].filter((rowIndex) => Number.isInteger(rowIndex));
-        if (!rowsToHide.length) return;
-        const previousHiddenRows = new Set(state.hiddenRows);
-        for (const rowIndex of rowsToHide) {
-          state.hiddenRows.add(rowIndex);
-        }
-        recomputeView();
-        showToast(`已从${sourceLabel}中排除 ${rowsToHide.length.toLocaleString()} 行`, {
-          actionLabel: "撤销",
-          onAction: () => {
-            state.hiddenRows = previousHiddenRows;
-            recomputeView();
-          },
-        });
-      }
-
-      function getSelectedRowIndexes() {
-        const endpoints = getSelectionEndpoints();
-        if (!endpoints) return [];
-        return state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
-      }
-
-      function excludeSelectedRows() {
-        excludeRows(getSelectedRowIndexes());
-      }
-
-      function excludeSelectedRow() {
-        if (!state.selected) return;
-        excludeRows([state.selected.rowIndex], "当前视图");
-      }
-
-      function showHiddenRows() {
-        const previousHiddenRows = new Set(state.hiddenRows);
-        const restoredCount = previousHiddenRows.size;
-        state.hiddenRows = new Set();
-        recomputeView();
-        renderColumnFilterValues();
-        if (restoredCount) {
-          showToast(`已恢复 ${restoredCount.toLocaleString()} 个已排除行`, {
-            actionLabel: "撤销",
-            onAction: () => {
-              state.hiddenRows = previousHiddenRows;
-              recomputeView();
-            },
-          });
-        }
-      }
-
-      function clearAllFilters() {
-        clearAllColumnFilters();
-        state.hiddenRows = new Set();
-        state.rowWindow = { mode: "all" };
-        state.sort = { column: -1, direction: "none" };
-        els.searchInput.value = "";
-        els.searchColumnSelect.value = "-1";
-        els.matchedOnlyInput.checked = false;
-        closeColumnFilterMenu();
-        closeRowFilterPopover();
-        recomputeView();
-        renderDetail();
-        showToast("已清除筛选、搜索和排序");
       }
 
       function updateSearchColumns() {
@@ -17553,6 +17800,35 @@ self.onmessage = (event) => {
         clearSelectionToSelected();
       }
 
+      // 新列的数据生成完之后的共同收尾：登记列、失效缓存、重算视图。
+      // 数据怎么生成（主线程逐行写，或交给大文件 Worker 建虚拟列）由调用方负责。
+      function registerAppendedColumn(columnName) {
+        const columnIndex = state.headers.length;
+        state.headers.push(columnName);
+        state.originalHeaders.push(columnName);
+        state.visibleColumns[columnIndex] = true;
+        state.customColumns.add(columnIndex);
+        state.columnOrder = state.columnOrder.length
+          ? [...state.columnOrder, columnIndex]
+          : state.headers.map((_, index) => index);
+        state.columnWidths[columnIndex] = Math.max(
+          MIN_COL_WIDTH,
+          Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
+        );
+        invalidateColumnValueCache();
+        invalidateColumnProfileCache();
+        state.cellVersions = new Map();
+        invalidateCellRenderCache();
+        state.issues = isLargeDataMode()
+          ? { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) }
+          : analyzeRows(state.headers, state.rows);
+        state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
+        clearSelectionToSelected();
+        if (!isLargeDataMode()) seedQueryWorker();
+        recomputeView();
+        refreshColumnDependentViews();
+      }
+
       async function addDerivedColumn({ name, mode, sourceColumnIndex, constantValue }) {
         if (!state.headers.length) return;
         const columnIndex = state.headers.length;
@@ -17570,75 +17846,29 @@ self.onmessage = (event) => {
             constantValue: sharedValue,
             headers: [...state.headers, columnName],
           } });
-          state.headers.push(columnName);
-          state.originalHeaders.push(columnName);
-          state.visibleColumns[columnIndex] = true;
-          state.customColumns.add(columnIndex);
-          state.columnOrder = state.columnOrder.length ? [...state.columnOrder, columnIndex] : state.headers.map((_, index) => index);
-          state.columnWidths[columnIndex] = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)));
-          state.issues = { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) };
-          invalidateColumnValueCache();
-          invalidateColumnProfileCache();
-          state.cellVersions = new Map();
-          invalidateCellRenderCache();
-          state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-          clearSelectionToSelected();
-          updateSearchColumns();
-          renderColumnPopover();
-          renderColumnOverview();
-          updateFileStats();
-          recomputeView();
-          renderDetail();
-          closeAddColumnPopover();
-          els.leftStatus.textContent = `已添加列：${columnName}`;
-          return;
-        }
-        state.headers.push(columnName);
-        state.originalHeaders.push(columnName);
-        state.rows.forEach((row, rowIndex) => {
-          if (mode === "sequence") {
-            row[columnIndex] = String(rowIndex + 1);
-          } else if (shouldCopy) {
-            row[columnIndex] = row[source] == null ? "" : String(row[source]);
-          } else if (mode === "constant") {
-            row[columnIndex] = sharedValue;
-          } else {
-            row[columnIndex] = "";
-          }
-        });
+        } else {
+          state.rows.forEach((row, rowIndex) => {
+            if (mode === "sequence") {
+              row[columnIndex] = String(rowIndex + 1);
+            } else if (shouldCopy) {
+              row[columnIndex] = row[source] == null ? "" : String(row[source]);
+            } else if (mode === "constant") {
+              row[columnIndex] = sharedValue;
+            } else {
+              row[columnIndex] = "";
+            }
+          });
 
-        if (shouldCopy && state.cellMeta?.size) {
-          const nextMeta = new Map(state.cellMeta);
-          for (let rowIndex = 0; rowIndex < state.rows.length; rowIndex += 1) {
-            const meta = nextMeta.get(`${rowIndex}:${source}`);
-            if (meta) nextMeta.set(`${rowIndex}:${columnIndex}`, { ...meta });
+          if (shouldCopy && state.cellMeta?.size) {
+            const nextMeta = new Map(state.cellMeta);
+            for (let rowIndex = 0; rowIndex < state.rows.length; rowIndex += 1) {
+              const meta = nextMeta.get(`${rowIndex}:${source}`);
+              if (meta) nextMeta.set(`${rowIndex}:${columnIndex}`, { ...meta });
+            }
+            state.cellMeta = nextMeta;
           }
-          state.cellMeta = nextMeta;
         }
-
-        state.visibleColumns[columnIndex] = true;
-        state.customColumns.add(columnIndex);
-        state.columnOrder = state.columnOrder.length
-          ? [...state.columnOrder, columnIndex]
-          : state.headers.map((_, index) => index);
-        state.columnWidths[columnIndex] = Math.max(
-          MIN_COL_WIDTH,
-          Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
-        );
-        invalidateColumnValueCache();
-        invalidateColumnProfileCache();
-        state.cellVersions = new Map();
-        invalidateCellRenderCache();
-        state.issues = analyzeRows(state.headers, state.rows);
-        state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-        clearSelectionToSelected();
-        seedQueryWorker();
-        updateSearchColumns();
-        renderColumnPopover();
-        renderColumnOverview();
-        updateFileStats();
-        recomputeView();
-        renderDetail();
+        registerAppendedColumn(columnName);
         closeAddColumnPopover();
         els.leftStatus.textContent = `已添加列：${columnName}`;
       }
@@ -17655,51 +17885,13 @@ self.onmessage = (event) => {
             items,
             headers: [...state.headers, columnName],
           } });
-          saveConcatenateScheme({ name: columnName, items });
-          state.headers.push(columnName);
-          state.originalHeaders.push(columnName);
-          state.visibleColumns[columnIndex] = true;
-          state.customColumns.add(columnIndex);
-          state.columnOrder = state.columnOrder.length ? [...state.columnOrder, columnIndex] : state.headers.map((_, index) => index);
-          state.columnWidths[columnIndex] = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)));
-          state.issues = { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) };
-          invalidateColumnValueCache();
-          invalidateColumnProfileCache();
-          state.cellVersions = new Map();
-          invalidateCellRenderCache();
-          state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-          clearSelectionToSelected();
-          recomputeView();
-          refreshColumnDependentViews();
-          closeConcatenateColumnPopover();
-          els.leftStatus.textContent = `已生成拼接列：${columnName}`;
-          return;
+        } else {
+          state.rows.forEach((row) => {
+            row[columnIndex] = buildConcatenatedValue(items, row);
+          });
         }
         saveConcatenateScheme({ name: columnName, items });
-        state.headers.push(columnName);
-        state.originalHeaders.push(columnName);
-        state.rows.forEach((row) => {
-          row[columnIndex] = buildConcatenatedValue(items, row);
-        });
-        state.visibleColumns[columnIndex] = true;
-        state.customColumns.add(columnIndex);
-        state.columnOrder = state.columnOrder.length
-          ? [...state.columnOrder, columnIndex]
-          : state.headers.map((_, index) => index);
-        state.columnWidths[columnIndex] = Math.max(
-          MIN_COL_WIDTH,
-          Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
-        );
-        invalidateColumnValueCache();
-        invalidateColumnProfileCache();
-        state.cellVersions = new Map();
-        invalidateCellRenderCache();
-        state.issues = analyzeRows(state.headers, state.rows);
-        state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-        clearSelectionToSelected();
-        seedQueryWorker();
-        recomputeView();
-        refreshColumnDependentViews();
+        registerAppendedColumn(columnName);
         closeConcatenateColumnPopover();
         els.leftStatus.textContent = `已生成拼接列：${columnName}`;
       }
@@ -18506,106 +18698,6 @@ self.onmessage = (event) => {
         return state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
       }
 
-      function getRowWindowSummary(rowWindow = state.rowWindow) {
-        const normalized = normalizeRowWindow(rowWindow);
-        if (normalized.mode === "first") return `当前保留前 ${normalized.count.toLocaleString()} 行`;
-        if (normalized.mode === "range") {
-          return `当前保留第 ${normalized.start.toLocaleString()}～${normalized.end.toLocaleString()} 行`;
-        }
-        return "当前保留全部结果";
-      }
-
-      function syncRowFilterDraftControls() {
-        const mode = els.rowFilterModeSelect.value;
-        els.rowFilterCountLabel.hidden = mode !== "first";
-        els.rowFilterRangeFields.hidden = mode !== "range";
-        els.rowFilterStatus.classList.remove("error");
-        if (mode === "first") {
-          const count = Math.floor(Number(els.rowFilterCountInput.value));
-          els.rowFilterStatus.textContent = Number.isFinite(count) && count > 0
-            ? `将保留当前结果的前 ${count.toLocaleString()} 行`
-            : "请输入大于 0 的行数";
-        } else if (mode === "range") {
-          const start = Math.floor(Number(els.rowFilterStartInput.value));
-          const end = Math.floor(Number(els.rowFilterEndInput.value));
-          els.rowFilterStatus.textContent = Number.isFinite(start) && Number.isFinite(end) && start > 0 && end >= start
-            ? `将保留当前结果的第 ${start.toLocaleString()}～${end.toLocaleString()} 行`
-            : "请输入有效范围，结束行不能小于起始行";
-        } else {
-          els.rowFilterStatus.textContent = "当前保留全部结果";
-        }
-      }
-
-      function syncRowFilterControls() {
-        const rowWindow = normalizeRowWindow(state.rowWindow);
-        els.rowFilterModeSelect.value = rowWindow.mode;
-        if (rowWindow.mode === "first") els.rowFilterCountInput.value = String(rowWindow.count);
-        if (rowWindow.mode === "range") {
-          els.rowFilterStartInput.value = String(rowWindow.start);
-          els.rowFilterEndInput.value = String(rowWindow.end);
-        }
-        syncRowFilterDraftControls();
-      }
-
-      function closeRowFilterPopover() {
-        els.rowFilterPopover.classList.remove("open");
-        els.rowFilterButton.setAttribute("aria-expanded", "false");
-      }
-
-      function openRowFilterPopover(anchor = els.rowFilterButton) {
-        if (els.rowFilterButton.disabled) return;
-        closeClipboardImportPopover();
-        closeAddColumnPopover();
-        closeConcatenateColumnPopover();
-        closeColumnFilterMenu();
-        closeExportPopover();
-        els.columnsPopover.classList.remove("open");
-        els.columnsButton.setAttribute("aria-expanded", "false");
-        syncRowFilterControls();
-        els.rowFilterPopover.classList.add("open");
-        els.rowFilterButton.setAttribute("aria-expanded", "true");
-        const rect = anchor.getBoundingClientRect();
-        const width = els.rowFilterPopover.offsetWidth || 360;
-        const height = els.rowFilterPopover.offsetHeight || 330;
-        els.rowFilterPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-        els.rowFilterPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
-        setPopoverTransformOrigin(els.rowFilterPopover, rect);
-        els.rowFilterModeSelect.focus();
-      }
-
-      function applyRowFilter() {
-        const mode = els.rowFilterModeSelect.value;
-        let next = { mode: "all" };
-        if (mode === "first") {
-          const count = Math.floor(Number(els.rowFilterCountInput.value));
-          if (!Number.isFinite(count) || count < 1) {
-            els.rowFilterStatus.textContent = "请输入大于 0 的行数";
-            els.rowFilterStatus.classList.add("error");
-            return;
-          }
-          next = { mode: "first", count };
-        } else if (mode === "range") {
-          const start = Math.floor(Number(els.rowFilterStartInput.value));
-          const end = Math.floor(Number(els.rowFilterEndInput.value));
-          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start) {
-            els.rowFilterStatus.textContent = "请输入有效范围，结束行不能小于起始行";
-            els.rowFilterStatus.classList.add("error");
-            return;
-          }
-          next = { mode: "range", start, end };
-        }
-        state.rowWindow = next;
-        recomputeView();
-        closeRowFilterPopover();
-        showToast(getRowWindowSummary(next));
-      }
-
-      function clearRowWindow() {
-        state.rowWindow = { mode: "all" };
-        recomputeView();
-        if (els.rowFilterPopover.classList.contains("open")) syncRowFilterControls();
-      }
-
       // 边界联动改了邻居的数字，它的输入框和行数格要跟着刷新——但不能重建整块 DOM，
       // 那会打断正在输入的光标。只把受影响的那一行同步过去。
       function syncNeighbourRangeInputs(changedIndex) {
@@ -19042,25 +19134,6 @@ self.onmessage = (event) => {
           els.leftStatus.textContent = `导出失败：${error.message}`;
           showToast(`导出失败：${error.message}`, { tone: "error" });
         }
-      }
-
-      async function copySelectedRow() {
-        if (!state.selected) return;
-        try {
-          const visibleColumns = getVisibleColumnIndexes();
-          const row = isLargeDataMode()
-            ? (await getLargeDataRows([state.selected.rowIndex]))[0]
-            : getDataRow(state.selected.rowIndex);
-          if (!row) return;
-          await copyText(visibleColumns.map((col) => row[col] || "").join("\t"));
-        } catch (error) {
-          els.leftStatus.textContent = `复制当前行失败：${error.message}`;
-        }
-      }
-
-      function copySelectedHeader() {
-        if (!state.selected) return;
-        copyText(state.headers[state.selected.columnIndex] || "");
       }
 
       function setDetailPanelCollapsed(collapsed) {

@@ -24,13 +24,13 @@ function loadWorkerCore() {
   return context.self.__CSV_CORE__;
 }
 
-test("detectDelimiter chooses the most consistent delimiter", () => {
+test("detectCsvDelimiter chooses the most consistent delimiter", () => {
   const core = loadWorkerCore();
 
-  assert.equal(core.detectDelimiter("a,b,c\n1,2,3\n4,5,6"), ",");
-  assert.equal(core.detectDelimiter("a\tb\tc\n1\t2\t3"), "\t");
-  assert.equal(core.detectDelimiter("a|b|c\n1|2|3"), "|");
-  assert.equal(core.detectDelimiter("a;b;c\n1;2;3"), ";");
+  assert.equal(core.detectCsvDelimiter("a,b,c\n1,2,3\n4,5,6"), ",");
+  assert.equal(core.detectCsvDelimiter("a\tb\tc\n1\t2\t3"), "\t");
+  assert.equal(core.detectCsvDelimiter("a|b|c\n1|2|3"), "|");
+  assert.equal(core.detectCsvDelimiter("a;b;c\n1;2;3"), ";");
 });
 
 test("parseCsvText handles quoted commas and quoted newlines", () => {
@@ -57,7 +57,7 @@ test("parseCsvText preserves relaxed JSON fields without splitting their commas"
   ].join("\n");
   const parsed = core.parseCsvText(input);
 
-  assert.equal(core.detectDelimiter(input), ",");
+  assert.equal(core.detectCsvDelimiter(input), ",");
   assert.equal(parsed.headers.length, 4);
   assert.equal(parsed.rows.length, 2);
   assert.equal(parsed.rows[0][2], '{"tags":["a","b"],"nested":{"ok":true}}');
@@ -651,15 +651,15 @@ test("重新严格解析之后仍然重算末条记录是否可信", () => {
   assert.equal(parsed.issues.inconsistentRows.length, 0);
 });
 
-test("detectDelimiter ignores separator-like characters inside a single column", () => {
+test("detectCsvDelimiter ignores separator-like characters inside a single column", () => {
   const core = loadWorkerCore();
 
-  assert.equal(core.detectDelimiter("id,tags\n1,a|b|c|d\n2,e|f|g|h\n3,i|j|k|l"), ",");
-  assert.equal(core.detectDelimiter("id,notes\n1,x;y;z\n2,p;q;r\n3,m;n;o"), ",");
-  assert.equal(core.detectDelimiter("id;tags\n1;a|b|c\n2;d|e|f"), ";");
+  assert.equal(core.detectCsvDelimiter("id,tags\n1,a|b|c|d\n2,e|f|g|h\n3,i|j|k|l"), ",");
+  assert.equal(core.detectCsvDelimiter("id,notes\n1,x;y;z\n2,p;q;r\n3,m;n;o"), ",");
+  assert.equal(core.detectCsvDelimiter("id;tags\n1;a|b|c\n2;d|e|f"), ";");
 });
 
-test("detectDelimiter rejects Markdown pipes that do not split the header", () => {
+test("detectCsvDelimiter rejects Markdown pipes that do not split the header", () => {
   const core = loadWorkerCore();
   const headers = Array.from({ length: 38 }, (_, index) => `h${index + 1}`);
   const markdownRow = `|${Array.from({ length: 60 }, (_, index) => `c${index + 1}`).join("|")}|`;
@@ -671,7 +671,7 @@ test("detectDelimiter rejects Markdown pipes that do not split the header", () =
     `2,plain,${tail.join(",")}`,
   ].join("\n");
 
-  assert.equal(core.detectDelimiter(input), ",");
+  assert.equal(core.detectCsvDelimiter(input), ",");
   const parsed = core.parseCsvText(input);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed.headers)), headers);
   assert.equal(parsed.rows.length, 2);

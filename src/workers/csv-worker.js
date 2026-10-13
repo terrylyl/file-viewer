@@ -1,22 +1,4 @@
 const DEFAULT_PREVIEW_LIMIT = 500;
-const DEFAULT_LONG_FIELD_THRESHOLD = 50000;
-const EMPTY_RATIO_THRESHOLD = 0.6;
-
-function detectDelimiter(text) {
-  return detectCsvDelimiter(text);
-}
-
-function normalizeHeaders(rawHeaders, columnCount) {
-  const used = new Map();
-  const headers = [];
-  for (let i = 0; i < columnCount; i += 1) {
-    const raw = rawHeaders[i] == null || rawHeaders[i] === "" ? `Column ${i + 1}` : String(rawHeaders[i]);
-    const seen = used.get(raw) || 0;
-    used.set(raw, seen + 1);
-    headers.push(seen === 0 ? raw : `${raw} (${seen + 1})`);
-  }
-  return headers;
-}
 
 function buildIssueSummary(type, rowNumber, columnIndex, columnName, detail, sample) {
   return {
@@ -27,26 +9,6 @@ function buildIssueSummary(type, rowNumber, columnIndex, columnName, detail, sam
     detail,
     sample: sample == null ? "" : String(sample).slice(0, 300),
   };
-}
-
-function detectDuplicateColumns(rawHeaders) {
-  const groups = new Map();
-  rawHeaders.forEach((header, index) => {
-    const name = header == null || header === "" ? `Column ${index + 1}` : String(header);
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(index);
-  });
-  return [...groups.entries()]
-    .filter(([, indexes]) => indexes.length > 1)
-    .map(([columnName, columnIndexes]) => ({
-      type: "重复列名",
-      rowNumber: 1,
-      columnIndex: columnIndexes[0],
-      columnIndexes,
-      columnName,
-      detail: `列名出现 ${columnIndexes.length} 次：${columnIndexes.map((index) => index + 1).join(", ")}`,
-      sample: columnName,
-    }));
 }
 
 function getMaxRecordColumns(records, minimumColumns = 0) {
@@ -245,9 +207,9 @@ function repairAnomalousRecords(text, delimiter, initialEntries, expectedColumns
 }
 
 function parseCsvText(text, options = {}) {
-  const delimiter = options.delimiter || detectDelimiter(text);
+  const delimiter = options.delimiter || detectCsvDelimiter(text);
   const previewLimit = options.previewLimit || DEFAULT_PREVIEW_LIMIT;
-  const longFieldThreshold = options.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD;
+  const longFieldThreshold = options.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   // 先按严格 RFC4180 解析一遍。合法 CSV 到这里就已经是正确结果，宽容解析
   // 只在后面对"列数对不上"的记录出手，因此不可能把一份本来正确的文件改坏。
   const records = [];
@@ -309,7 +271,7 @@ function parseCsvText(text, options = {}) {
     inconsistentRows: [],
     sparseRows: [],
     longFields: [],
-    duplicateColumns: detectDuplicateColumns(rawHeaders),
+    duplicateColumns: detectDuplicateHeaderIssues(rawHeaders),
   };
   if (headerIndex > 0 && manualHeaderIndex < 0) {
     issues.inconsistentRows.push(
@@ -377,7 +339,7 @@ function parseCsvText(text, options = {}) {
     }
 
     const emptyCount = rawRow.filter((cell) => cell === "").length + Math.max(0, maxColumns - rawRow.length);
-    if (maxColumns > 1 && emptyCount / maxColumns >= EMPTY_RATIO_THRESHOLD) {
+    if (maxColumns > 1 && emptyCount / maxColumns >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
       issues.sparseRows.push(
         buildIssueSummary(
           "空字段比例高",
@@ -444,7 +406,7 @@ function stringifyJsonlCellValue(value) {
 }
 
 function parseJsonlText(text, options = {}) {
-  const longFieldThreshold = options.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD;
+  const longFieldThreshold = options.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   const lines = String(text == null ? "" : text).split(/\r\n|\r|\n/);
   const records = [];
   const keyOrder = [];
@@ -488,7 +450,7 @@ function parseJsonlText(text, options = {}) {
     const row = keyOrder.map((key) => stringifyJsonlCellValue(record.value[key]));
     rows.push(row);
     const emptyCount = row.filter((cell) => cell === "").length;
-    if (headers.length > 1 && emptyCount / headers.length >= EMPTY_RATIO_THRESHOLD) {
+    if (headers.length > 1 && emptyCount / headers.length >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
       issues.sparseRows.push(
         buildIssueSummary(
           "空字段比例高",
@@ -563,7 +525,7 @@ function decodeBuffer(buffer, encodingPreference = "auto") {
 }
 
 self.__CSV_CORE__ = {
-  detectDelimiter,
+  detectCsvDelimiter,
   createCsvRecordParser,
   parseCsvText,
   parseJsonlText,
@@ -583,7 +545,7 @@ self.onmessage = (event) => {
     if (message.kind === "parse-jsonl") {
       self.postMessage({ type: "progress", stage: "解析 JSONL", progress: 0.12 });
       const result = parseJsonlText(decoded.text, {
-        longFieldThreshold: message.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD,
+        longFieldThreshold: message.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD,
         onProgress(progress) {
           self.postMessage({
             type: "progress",
@@ -606,13 +568,13 @@ self.onmessage = (event) => {
     }
 
     self.postMessage({ type: "progress", stage: "识别分隔符", progress: 0.1 });
-    const delimiter = message.delimiter || detectDelimiter(decoded.text);
+    const delimiter = message.delimiter || detectCsvDelimiter(decoded.text);
     const result = parseCsvText(decoded.text, {
       delimiter,
       strict: Boolean(message.strict),
       headerIndex: message.headerRow > 0 ? message.headerRow - 1 : -1,
       previewLimit: message.previewLimit || DEFAULT_PREVIEW_LIMIT,
-      longFieldThreshold: message.longFieldThreshold || DEFAULT_LONG_FIELD_THRESHOLD,
+      longFieldThreshold: message.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD,
       onProgress(progress) {
         self.postMessage({
           type: "progress",

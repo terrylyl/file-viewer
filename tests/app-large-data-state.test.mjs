@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+// 在 VM 中运行主线程数据与编辑逻辑，DOM、计时器、存储和 Worker 传输使用可控边界。
+function extractFunctions(path, names) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  return names.map((name) => {
+    const match = source.match(new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^}`, "m"));
+    assert.ok(match, `${path} should define ${name}`);
+    return match[0];
+  }).join("\n\n");
+}
+
+function createLargeDataApp() {
+  const posted = [];
+  const calls = [];
+  const storage = new Map();
+  const timers = new Map();
+  let nextTimer = 0;
+  const stub = (name) => (...args) => { calls.push([name, ...args]); };
+  const worker = { postMessage: (message) => posted.push(JSON.parse(JSON.stringify(message))) };
+  const context = {
+    PREVIEW_LIMIT: 500,
+    LARGE_CELL_CACHE_MAX_BYTES: 1024 * 1024,
+    MAX_EDIT_HISTORY: 1000,
+    RECOVERY_DRAFT_SESSION_PREFIX: "draft:",
+    RECOVERY_DRAFT_SAVE_DELAY: 300,
+    window: {
+      setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    clearTimeout: (id) => timers.delete(id),
+    sessionStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+    els: { leftStatus: {}, columnFilterSummary: {}, recoveryDraftSummary: {}, recoveryDraftBackdrop: { classList: { contains: () => true } } },
+    state: {
+      headers: ["id", "note"],
+      rows: { length: 3 },
+      loadToken: 1,
+      selected: { rowIndex: 0, columnIndex: 1 },
+      visibleColumns: [true, true],
+      columnOrder: [0, 1],
+      viewIndices: [0, 1, 2],
+      customColumns: new Set([1]),
+      editedCells: new Map(),
+      cellVersions: new Map(),
+      cellMeta: new Map(),
+      cellEdit: null,
+      undoStack: [],
+      redoStack: [],
+      datasetRecoveryKey: "draft-key",
+      pendingRecoveryDraft: null,
+      recoveryDraftSaveTimer: 0,
+      hasBeforeUnloadGuard: false,
+      columnFilterMenu: { columnIndex: -1 },
+      columnValueCache: new Map(),
+      columnValuePending: new Set(),
+      columnValueTokens: new Map(),
+      columnValueTruncated: new Set(),
+      columnValueTokenCounter: 0,
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext([
+    extractFunctions("../src/app/state.js", ["isCurrentLoad"]),
+    ...["row-store", "large-data", "table", "editing", "recovery-draft", "clipboard", "filtering"].map((name) =>
+      readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),
+  ].join("\n\n"), context);
+  for (const name of [
+    "invalidateColumnValueCache", "invalidateColumnProfileCache", "refreshIssuesAfterCellEdits",
+    "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "applyColumnProfileReply",
+    "syncEditSummary", "renderColumnFilterValues", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
+  ]) context[name] = stub(name);
+  context.getVisibleRowPosition = (rowIndex) => context.state.viewIndices.indexOf(rowIndex);
+  context.initializeLargeDataWorker(worker, { rowCount: 3 });
+  const replyCell = (request, value, error = null) => worker.onmessage({ data: error
+    ? { type: "error", token: request.token, message: error }
+    : { type: "cell", token: request.token, cell: { rowIndex: request.rowIndex, columnIndex: request.columnIndex, value } } });
+  const runTimers = () => {
+    for (const [id, callback] of [...timers]) {
+      timers.delete(id);
+      callback();
+    }
+  };
+  return { context, state: context.state, posted, calls, storage, timers, replyCell, runTimers };
+}
+
+test("restoring a draft in large-file mode reads the real original before writing an uncached row", async () => {
+  const { context, state, posted, calls, replyCell } = createLargeDataApp();
+  state.pendingRecoveryDraft = { key: "draft-key", changes: [{ rowIndex: 2, columnIndex: 1, value: "edited" }] };
+
+  const restored = context.restoreRecoveryDraft();
+  assert.deepEqual(posted, [{ kind: "get-cell", token: 1, rowIndex: 2, columnIndex: 1 }]);
+  replyCell(posted[0], "original");
+  await restored;
+
+  assert.equal(context.getDataCellValue(2, 1), "edited");
+  assert.equal(state.editedCells.get("2:1"), "original", "edit tracking must remember the value from the file");
+  assert.equal(calls.filter(([name]) => name === "refreshAfterCellValueBatchChange").length, 1);
+});
+
+const settleReads = () => new Promise((resolve) => setImmediate(resolve));
+
+for (const failedRead of [0, 1]) {
+  test(`draft restore keeps every saved edit when original read ${failedRead + 1} fails`, async () => {
+    const { context, state, posted, storage, replyCell, runTimers } = createLargeDataApp();
+    const draft = { key: "draft-key", changes: [
+      { rowIndex: 0, columnIndex: 1, value: "edited first" },
+      { rowIndex: 1, columnIndex: 1, value: "edited second" },
+    ] };
+    state.pendingRecoveryDraft = draft;
+    storage.set("draft:draft-key", JSON.stringify(draft));
+    const restored = context.restoreRecoveryDraft();
+    if (failedRead === 1) {
+      replyCell(posted[0], "original first");
+      await settleReads();
+    }
+    runTimers();
+    context.flushRecoveryDraft();
+    assert.deepEqual(JSON.parse(storage.get("draft:draft-key") || "null"), draft, "waiting for originals must preserve the complete draft");
+    if (posted[failedRead]) replyCell(posted[failedRead], null, "read failed");
+    await restored;
+    runTimers();
+    assert.deepEqual(JSON.parse(storage.get("draft:draft-key")), draft);
+    assert.equal(state.editedCells.size, 0, "a failed preflight must not apply a partial restore");
+    assert.equal(state.pendingRecoveryDraft, draft, "the draft must remain available for retry");
+    assert.match(context.els.leftStatus.textContent, /恢复草稿失败/);
+  });
+}
+
+test("restoring multiple cells retains originals even when preflight evicts them from the cache", async () => {
+  const { context, state, posted, replyCell, runTimers, storage } = createLargeDataApp();
+  context.LARGE_CELL_CACHE_MAX_BYTES = 1;
+  const original = "long original ".repeat(100);
+  state.pendingRecoveryDraft = { key: "draft-key", changes: [
+    { rowIndex: 0, columnIndex: 1, value: "first edit" },
+    { rowIndex: 1, columnIndex: 1, value: "second edit" },
+  ] };
+  const restored = context.restoreRecoveryDraft();
+  replyCell(posted[0], original);
+  await settleReads();
+  replyCell(posted[1], "second original");
+  await restored;
+  runTimers();
+  assert.equal(state.editedCells.get("0:1"), original);
+  assert.equal(state.editedCells.get("1:1"), "second original");
+  assert.equal(JSON.parse(storage.get("draft:draft-key")).changes.length, 2);
+});
+
+test("large-file paste reads exact originals before writing and undo restores uncached cells", async () => {
+  const { context, state, posted, replyCell } = createLargeDataApp();
+  context.LARGE_CELL_CACHE_MAX_BYTES = 1;
+  const original = "second original ".repeat(100);
+  state.largeData.previewCache.set(1, { row: ["id", original.slice(0, 500)], lengths: [2, original.length] });
+  assert.equal(context.pasteClipboardTextIntoSelection("x\ny"), true);
+  for (const value of ["1", original]) {
+    const request = posted.find((message) => state.largeData.pendingCells.has(message.token));
+    if (request) replyCell(request, value);
+    await settleReads();
+  }
+  assert.equal(state.undoStack.length, 1);
+  context.undoLastAction();
+  assert.equal(context.getDataCellValue(0, 1), "1");
+  assert.equal(context.getDataCellValue(1, 1), original, "undo must restore the exact value, not an empty string or preview");
+  assert.equal(state.editedCells.size, 0);
+  context.redoLastAction();
+  assert.equal(context.getDataCellValue(0, 1), "x");
+  assert.equal(context.getDataCellValue(1, 1), "y");
+  assert.equal(state.editedCells.get("1:1"), original);
+});
+
+test("large-file paste leaves all targets unchanged if reading a later original fails", async () => {
+  const { context, state, posted, replyCell } = createLargeDataApp();
+  context.pasteClipboardTextIntoSelection("x\ny");
+  if (posted[0]) replyCell(posted[0], "1");
+  await settleReads();
+  assert.equal(state.editedCells.size, 0, "preflight must finish before any write");
+  if (posted[1]) replyCell(posted[1], null, "read failed");
+  await settleReads();
+  assert.equal(state.editedCells.size, 0);
+  assert.equal(state.undoStack.length, 0);
+  assert.match(context.els.leftStatus.textContent, /粘贴失败/);
+});
+
+test("pending paste does not write into a replacement dataset", async () => {
+  const { context, state, posted, replyCell } = createLargeDataApp();
+  context.pasteClipboardTextIntoSelection("replacement");
+  state.loadToken += 1;
+  if (posted[0]) replyCell(posted[0], "original");
+  await settleReads();
+  assert.equal(state.editedCells.size, 0);
+  assert.equal(state.undoStack.length, 0);
+});
+
+test("a failed restore can retry without losing the saved draft", async () => {
+  const { context, state, posted, replyCell, storage, runTimers } = createLargeDataApp();
+  const draft = { key: "draft-key", changes: [{ rowIndex: 0, columnIndex: 1, value: "restored" }] };
+  state.pendingRecoveryDraft = draft;
+  storage.set("draft:draft-key", JSON.stringify(draft));
+  const failed = context.restoreRecoveryDraft();
+  replyCell(posted[0], null, "read failed");
+  await failed;
+  assert.equal(state.pendingRecoveryDraft, draft);
+  const retried = context.restoreRecoveryDraft();
+  replyCell(posted[1], "original");
+  await retried;
+  runTimers();
+  assert.equal(context.getDataCellValue(0, 1), "restored");
+  assert.equal(state.editedCells.get("0:1"), "original");
+  assert.equal(state.pendingRecoveryDraft, null);
+  assert.equal(JSON.parse(storage.get("draft:draft-key")).changes[0].value, "restored");
+});
+
+test("pending paste preserves edits made while original values are being read", async () => {
+  const { context, state, posted, replyCell } = createLargeDataApp();
+  context.pasteClipboardTextIntoSelection("pasted");
+  context.setCellValue(0, 1, "newer edit", { previousValue: "original" });
+  replyCell(posted[0], "original");
+  await settleReads();
+  assert.equal(context.getDataCellValue(0, 1), "newer edit");
+  assert.equal(state.undoStack.length, 1);
+  assert.match(context.els.leftStatus.textContent, /粘贴目标已更改/);
+});
+
+test("ordinary-file paste remains synchronous and undoable", () => {
+  const { context, state } = createLargeDataApp();
+  state.largeData = null;
+  state.largeDataWorker = null;
+  state.rows = [["a", "1"], ["b", "2"]];
+  state.viewIndices = [0, 1];
+  assert.equal(context.pasteClipboardTextIntoSelection("x\ny"), true);
+  assert.equal(state.rows[1][1], "y");
+  context.undoLastAction();
+  assert.equal(state.rows[0][1], "1");
+  assert.equal(state.rows[1][1], "2");
+});
+
+test("a cancelled unique-value scan releases the column so it can be requested again", () => {
+  const { context, state, posted } = createLargeDataApp();
+  context.canUseQueryWorker = () => true;
+
+  context.requestColumnUniqueValues(0);
+  context.requestColumnUniqueValues(1);
+  assert.equal(context.applyColumnValueReply({ type: "unique-values-cancelled", token: 1, columnIndex: 0 }), true);
+  assert.equal(state.columnValuePending.has("0"), false);
+
+  context.requestColumnUniqueValues(0);
+  assert.deepEqual(posted.map((message) => [message.kind, message.token, message.columnIndex]), [
+    ["unique-values", 1, 0],
+    ["unique-values", 2, 1],
+    ["unique-values", 3, 0],
+  ]);
+
+  assert.equal(context.applyColumnValueReply({ type: "unique-values-complete", token: 3, columnIndex: 0, values: [{ value: "x", count: 2 }], truncated: true }), true);
+  assert.equal(state.columnValueCache.get("0")[0].count, 2);
+  assert.equal(state.columnValueTruncated.has("0"), true);
+  assert.equal(context.applyColumnValueReply({ type: "query-complete" }), false);
+});

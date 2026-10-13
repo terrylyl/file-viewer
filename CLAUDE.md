@@ -33,7 +33,7 @@ PowerShell 若拦截 `npm.ps1`，改用 `npm.cmd run build` / `npm.cmd test`。�
 - 改完源码后必须提交重新生成的 `index.html`：CI 会跑 `git diff --exit-code -- index.html`，产物与源码不一致直接失败。
 - `scripts/build-single-html.mjs` 不是 bundler，只是**按固定顺序做文本内联**。`src/app/*.js`、`src/shared/*.js`、`src/workers/*.js` 不是 ES module，没有 import/export，全部拼进同一个脚本作用域。
   - 新增源码文件必须同时加进构建脚本的 `sources` 列表，并更新 `tests/html-contract.test.mjs` 里的构建顺序契约测试。
-  - `src/app/*` 的拼接顺序是依赖顺序（state → file-io → filtering → profile → table → editing → columns → import → export → main）。声明留在归属文件里，`main.js` 之前不要引入顶层副作用；启动逻辑放 `main.js` 末尾。
+  - `src/app/*` 全部是函数声明，拼进同一作用域后互相可见，文件之间只有两条顺序约束：`state.js` 最先（常量、`els`、`state`），`main.js` 最后（事件绑定与启动）。各文件的职责见 `docs/architecture.md` 的 Source Map。声明留在归属文件里，`main.js` 之前不要引入顶层副作用；启动逻辑放 `main.js` 末尾。
   - `src/shared/*.js` 会被前置进主线程脚本**和**多个 Worker 脚本，因此必须是纯函数：不碰 DOM、不用模块语法、无副作用。
 - 构建期会做两件安全相关的事，改动时不要绕开：校验 `vendor/xlsx.full.min.js` 的 SHA-256（与脚本里的 `SHEETJS_SHA256` 常量比对），以及按内联脚本内容算出 CSP 的 `script-src 'sha256-...'` 写进产物。产物 CSP 含 `connect-src 'none'`，运行时不允许任何外连。
 
@@ -51,7 +51,7 @@ PowerShell 若拦截 `npm.ps1`，改用 `npm.cmd run build` / `npm.cmd test`。�
 数据流核心不变量：
 
 - 任何数据载入路径最终都要产出标准 dataset 形状（`headers` / `rows` / `issues` / `cellMeta` / `file`）并交给 `setDataset(result)`，不要在 import 代码里手工赋值 `state.headers`、`state.rows` 或文件统计。
-- `state.rows` 是 chunked 数组门面（内部是 `state.rowChunks`）。用 `state.rows[i]`、`for...of`、`forEach`；大数据集上避免 `toArray()`。行/列结构变化后调用 `seedQueryWorker()` 重新播种 Worker。
+- `state.rows` 是 chunked 数组门面（内部是 `state.rowChunks`）。只支持 `state.rows[i]`、`length`、`for...of`、`forEach`，没有 `map`/`slice`，也不提供整表物化。行/列结构变化后调用 `seedQueryWorker()` 重新播种 Worker。
 - 视图重算的唯一入口是 `recomputeView()`：构造可序列化请求 → 走 query Worker → Worker 未就绪时回退 `computeViewSync(request)`。
 - 渲染是虚拟化的：滚动类变化用 `renderRowsOnly()`，影响表头/列/排序指示的用 `renderGrid()`；不要往 `renderRows()` 里加解析或全表级工作。
 - 缓存失效是正确性的一部分（`columnValueCache`、`cellRenderCache`、`cellVersions`、`rowPositionMap`、query Worker chunks、`issues`）。新增 mutation 时逐项确认，对照 `docs/architecture.md` 的 "Cache And Invalidation Rules" 与几条 mutation recipe。

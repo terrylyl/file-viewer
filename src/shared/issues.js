@@ -1,6 +1,16 @@
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
 
+function normalizeHeaders(rawHeaders, columnCount) {
+  const used = new Map();
+  return Array.from({ length: columnCount }, (_, index) => {
+    const name = rawHeaders[index] == null || rawHeaders[index] === "" ? `Column ${index + 1}` : String(rawHeaders[index]);
+    const seen = used.get(name) || 0;
+    used.set(name, seen + 1);
+    return seen ? `${name} (${seen + 1})` : name;
+  });
+}
+
 function detectDuplicateHeaderIssues(headers) {
   const groups = new Map();
   headers.forEach((header, index) => {

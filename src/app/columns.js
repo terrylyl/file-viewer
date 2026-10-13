@@ -1,34 +1,3 @@
-function trapManagedDialogFocus(event) {
-  if (event.key !== "Tab") return;
-  const backdrop = getOpenManagedDialog();
-  if (!backdrop) return;
-  const focusable = [...backdrop.querySelectorAll(
-    'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-  )].filter((element) => element.getClientRects().length);
-  if (!focusable.length) {
-    event.preventDefault();
-    return;
-  }
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
-function setPopoverTransformOrigin(popover, anchorRect) {
-  if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
-  const rect = popover.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  const x = Math.max(16, Math.min(rect.width - 16, anchorRect.left + anchorRect.width / 2 - rect.left));
-  const y = anchorRect.bottom <= rect.top + rect.height / 2 ? 0 : rect.height;
-  popover.style.setProperty("--popover-origin", `${x}px ${y}px`);
-}
-
 function closeColumnFilterMenu() {
   els.columnFilterPopover.classList.remove("open");
   els.columnFilterBackdrop.classList.remove("open");
@@ -227,70 +196,6 @@ function clearCurrentColumnFilter() {
 function hideRowsByCurrentColumnFilter() {
   excludeRows(state.viewIndices, "当前结果");
   closeColumnFilterMenu();
-}
-
-function excludeRows(rowIndexes, sourceLabel = "所选") {
-  const rowsToHide = [...new Set(rowIndexes || [])].filter((rowIndex) => Number.isInteger(rowIndex));
-  if (!rowsToHide.length) return;
-  const previousHiddenRows = new Set(state.hiddenRows);
-  for (const rowIndex of rowsToHide) {
-    state.hiddenRows.add(rowIndex);
-  }
-  recomputeView();
-  showToast(`已从${sourceLabel}中排除 ${rowsToHide.length.toLocaleString()} 行`, {
-    actionLabel: "撤销",
-    onAction: () => {
-      state.hiddenRows = previousHiddenRows;
-      recomputeView();
-    },
-  });
-}
-
-function getSelectedRowIndexes() {
-  const endpoints = getSelectionEndpoints();
-  if (!endpoints) return [];
-  return state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
-}
-
-function excludeSelectedRows() {
-  excludeRows(getSelectedRowIndexes());
-}
-
-function excludeSelectedRow() {
-  if (!state.selected) return;
-  excludeRows([state.selected.rowIndex], "当前视图");
-}
-
-function showHiddenRows() {
-  const previousHiddenRows = new Set(state.hiddenRows);
-  const restoredCount = previousHiddenRows.size;
-  state.hiddenRows = new Set();
-  recomputeView();
-  renderColumnFilterValues();
-  if (restoredCount) {
-    showToast(`已恢复 ${restoredCount.toLocaleString()} 个已排除行`, {
-      actionLabel: "撤销",
-      onAction: () => {
-        state.hiddenRows = previousHiddenRows;
-        recomputeView();
-      },
-    });
-  }
-}
-
-function clearAllFilters() {
-  clearAllColumnFilters();
-  state.hiddenRows = new Set();
-  state.rowWindow = { mode: "all" };
-  state.sort = { column: -1, direction: "none" };
-  els.searchInput.value = "";
-  els.searchColumnSelect.value = "-1";
-  els.matchedOnlyInput.checked = false;
-  closeColumnFilterMenu();
-  closeRowFilterPopover();
-  recomputeView();
-  renderDetail();
-  showToast("已清除筛选、搜索和排序");
 }
 
 function updateSearchColumns() {
@@ -856,6 +761,35 @@ function normalizeSelectionAfterColumnDelete(removedColumnIndex) {
   clearSelectionToSelected();
 }
 
+// 新列的数据生成完之后的共同收尾：登记列、失效缓存、重算视图。
+// 数据怎么生成（主线程逐行写，或交给大文件 Worker 建虚拟列）由调用方负责。
+function registerAppendedColumn(columnName) {
+  const columnIndex = state.headers.length;
+  state.headers.push(columnName);
+  state.originalHeaders.push(columnName);
+  state.visibleColumns[columnIndex] = true;
+  state.customColumns.add(columnIndex);
+  state.columnOrder = state.columnOrder.length
+    ? [...state.columnOrder, columnIndex]
+    : state.headers.map((_, index) => index);
+  state.columnWidths[columnIndex] = Math.max(
+    MIN_COL_WIDTH,
+    Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
+  );
+  invalidateColumnValueCache();
+  invalidateColumnProfileCache();
+  state.cellVersions = new Map();
+  invalidateCellRenderCache();
+  state.issues = isLargeDataMode()
+    ? { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) }
+    : analyzeRows(state.headers, state.rows);
+  state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
+  clearSelectionToSelected();
+  if (!isLargeDataMode()) seedQueryWorker();
+  recomputeView();
+  refreshColumnDependentViews();
+}
+
 async function addDerivedColumn({ name, mode, sourceColumnIndex, constantValue }) {
   if (!state.headers.length) return;
   const columnIndex = state.headers.length;
@@ -873,75 +807,29 @@ async function addDerivedColumn({ name, mode, sourceColumnIndex, constantValue }
       constantValue: sharedValue,
       headers: [...state.headers, columnName],
     } });
-    state.headers.push(columnName);
-    state.originalHeaders.push(columnName);
-    state.visibleColumns[columnIndex] = true;
-    state.customColumns.add(columnIndex);
-    state.columnOrder = state.columnOrder.length ? [...state.columnOrder, columnIndex] : state.headers.map((_, index) => index);
-    state.columnWidths[columnIndex] = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)));
-    state.issues = { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) };
-    invalidateColumnValueCache();
-    invalidateColumnProfileCache();
-    state.cellVersions = new Map();
-    invalidateCellRenderCache();
-    state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-    clearSelectionToSelected();
-    updateSearchColumns();
-    renderColumnPopover();
-    renderColumnOverview();
-    updateFileStats();
-    recomputeView();
-    renderDetail();
-    closeAddColumnPopover();
-    els.leftStatus.textContent = `已添加列：${columnName}`;
-    return;
-  }
-  state.headers.push(columnName);
-  state.originalHeaders.push(columnName);
-  state.rows.forEach((row, rowIndex) => {
-    if (mode === "sequence") {
-      row[columnIndex] = String(rowIndex + 1);
-    } else if (shouldCopy) {
-      row[columnIndex] = row[source] == null ? "" : String(row[source]);
-    } else if (mode === "constant") {
-      row[columnIndex] = sharedValue;
-    } else {
-      row[columnIndex] = "";
-    }
-  });
+  } else {
+    state.rows.forEach((row, rowIndex) => {
+      if (mode === "sequence") {
+        row[columnIndex] = String(rowIndex + 1);
+      } else if (shouldCopy) {
+        row[columnIndex] = row[source] == null ? "" : String(row[source]);
+      } else if (mode === "constant") {
+        row[columnIndex] = sharedValue;
+      } else {
+        row[columnIndex] = "";
+      }
+    });
 
-  if (shouldCopy && state.cellMeta?.size) {
-    const nextMeta = new Map(state.cellMeta);
-    for (let rowIndex = 0; rowIndex < state.rows.length; rowIndex += 1) {
-      const meta = nextMeta.get(`${rowIndex}:${source}`);
-      if (meta) nextMeta.set(`${rowIndex}:${columnIndex}`, { ...meta });
+    if (shouldCopy && state.cellMeta?.size) {
+      const nextMeta = new Map(state.cellMeta);
+      for (let rowIndex = 0; rowIndex < state.rows.length; rowIndex += 1) {
+        const meta = nextMeta.get(`${rowIndex}:${source}`);
+        if (meta) nextMeta.set(`${rowIndex}:${columnIndex}`, { ...meta });
+      }
+      state.cellMeta = nextMeta;
     }
-    state.cellMeta = nextMeta;
   }
-
-  state.visibleColumns[columnIndex] = true;
-  state.customColumns.add(columnIndex);
-  state.columnOrder = state.columnOrder.length
-    ? [...state.columnOrder, columnIndex]
-    : state.headers.map((_, index) => index);
-  state.columnWidths[columnIndex] = Math.max(
-    MIN_COL_WIDTH,
-    Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
-  );
-  invalidateColumnValueCache();
-  invalidateColumnProfileCache();
-  state.cellVersions = new Map();
-  invalidateCellRenderCache();
-  state.issues = analyzeRows(state.headers, state.rows);
-  state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-  clearSelectionToSelected();
-  seedQueryWorker();
-  updateSearchColumns();
-  renderColumnPopover();
-  renderColumnOverview();
-  updateFileStats();
-  recomputeView();
-  renderDetail();
+  registerAppendedColumn(columnName);
   closeAddColumnPopover();
   els.leftStatus.textContent = `已添加列：${columnName}`;
 }
@@ -958,51 +846,13 @@ async function addConcatenatedColumn({ name, items }) {
       items,
       headers: [...state.headers, columnName],
     } });
-    saveConcatenateScheme({ name: columnName, items });
-    state.headers.push(columnName);
-    state.originalHeaders.push(columnName);
-    state.visibleColumns[columnIndex] = true;
-    state.customColumns.add(columnIndex);
-    state.columnOrder = state.columnOrder.length ? [...state.columnOrder, columnIndex] : state.headers.map((_, index) => index);
-    state.columnWidths[columnIndex] = Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)));
-    state.issues = { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) };
-    invalidateColumnValueCache();
-    invalidateColumnProfileCache();
-    state.cellVersions = new Map();
-    invalidateCellRenderCache();
-    state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-    clearSelectionToSelected();
-    recomputeView();
-    refreshColumnDependentViews();
-    closeConcatenateColumnPopover();
-    els.leftStatus.textContent = `已生成拼接列：${columnName}`;
-    return;
+  } else {
+    state.rows.forEach((row) => {
+      row[columnIndex] = buildConcatenatedValue(items, row);
+    });
   }
   saveConcatenateScheme({ name: columnName, items });
-  state.headers.push(columnName);
-  state.originalHeaders.push(columnName);
-  state.rows.forEach((row) => {
-    row[columnIndex] = buildConcatenatedValue(items, row);
-  });
-  state.visibleColumns[columnIndex] = true;
-  state.customColumns.add(columnIndex);
-  state.columnOrder = state.columnOrder.length
-    ? [...state.columnOrder, columnIndex]
-    : state.headers.map((_, index) => index);
-  state.columnWidths[columnIndex] = Math.max(
-    MIN_COL_WIDTH,
-    Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
-  );
-  invalidateColumnValueCache();
-  invalidateColumnProfileCache();
-  state.cellVersions = new Map();
-  invalidateCellRenderCache();
-  state.issues = analyzeRows(state.headers, state.rows);
-  state.selected = state.rows.length ? { rowIndex: 0, columnIndex } : null;
-  clearSelectionToSelected();
-  seedQueryWorker();
-  recomputeView();
-  refreshColumnDependentViews();
+  registerAppendedColumn(columnName);
   closeConcatenateColumnPopover();
   els.leftStatus.textContent = `已生成拼接列：${columnName}`;
 }

@@ -1,47 +1,3 @@
-function getVisibleColumnIndexes() {
-  const order = state.columnOrder.length ? state.columnOrder : state.headers.map((_, index) => index);
-  return order
-    .filter((index) => state.visibleColumns[index]);
-}
-
-function getCurrentRowHeight() {
-  return state.wrapCells ? WRAP_ROW_HEIGHT : ROW_HEIGHT;
-}
-
-function getCurrentHeaderHeight() {
-  return window.matchMedia("(max-width: 980px)").matches ? 44 : HEADER_HEIGHT;
-}
-
-function getTotalWidth() {
-  return (
-    ROW_NUMBER_WIDTH +
-    getVisibleColumnIndexes().reduce((sum, col) => sum + (state.columnWidths[col] || DEFAULT_COL_WIDTH), 0)
-  );
-}
-
-function summarize(value) {
-  const text = value == null ? "" : String(value);
-  if (text.length <= PREVIEW_LIMIT) return { text, isLong: false };
-  return {
-    text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, PREVIEW_LIMIT)}`,
-    isLong: true,
-  };
-}
-
-function rowMatches(row) {
-  const query = els.searchInput.value;
-  if (!query) return false;
-  const needle = normalizeForSearch(query, els.caseSensitiveInput.checked);
-  const selectedColumn = Number(els.searchColumnSelect.value);
-  if (selectedColumn >= 0) {
-    return normalizeForSearch(row[selectedColumn] || "", els.caseSensitiveInput.checked).includes(needle);
-  }
-  for (const cell of row) {
-    if (normalizeForSearch(cell, els.caseSensitiveInput.checked).includes(needle)) return true;
-  }
-  return false;
-}
-
 function getColumnUniqueValues(columnIndex) {
   return getCachedColumnUniqueValues(columnIndex);
 }
@@ -75,14 +31,7 @@ function invalidateColumnProfileCache(columnIndex = null) {
 }
 
 function computeColumnUniqueValuesSync(columnIndex) {
-  const counts = new Map();
-  for (const row of state.rows) {
-    const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-    counts.set(value, (counts.get(value) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([value, count]) => ({ value, count }))
-    .sort((a, b) => compareCells(a.value, b.value));
+  return listColumnUniqueValues(state.rows.length, (rowIndex) => state.rows[rowIndex], columnIndex);
 }
 
 function shouldUseAsyncColumnUniqueValues(columnIndex) {
@@ -107,6 +56,27 @@ function requestColumnUniqueValues(columnIndex) {
     ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
     columnIndex,
   });
+}
+
+// 两个 Worker 的唯一值回执都走这里：完成、失败、被取消三条路径都要释放该列的 pending，
+// 否则 requestColumnUniqueValues 会一直以为请求还在路上而拒绝重发。
+function applyColumnValueReply(message) {
+  const type = String(message.type || "");
+  if (!type.startsWith("unique-values-")) return false;
+  const columnKey = String(message.columnIndex);
+  if (message.token !== state.columnValueTokens.get(columnKey)) return true;
+  state.columnValuePending.delete(columnKey);
+  state.columnValueTokens.delete(columnKey);
+  if (type === "unique-values-complete") {
+    state.columnValueCache.set(columnKey, message.values || []);
+    if (message.truncated) state.columnValueTruncated.add(columnKey);
+    else state.columnValueTruncated.delete(columnKey);
+  }
+  if (state.columnFilterMenu.columnIndex !== message.columnIndex) return true;
+  if (type === "unique-values-error") els.columnFilterSummary.textContent = `本列值统计失败：${message.message}`;
+  // 被取消时菜单还停在这一列，重新渲染会重新发起统计。
+  else renderColumnFilterValues();
+  return true;
 }
 
 function isColumnValuePending(columnIndex) {
@@ -229,7 +199,6 @@ function getColumnFilterConditionLabel(condition) {
 function cloneColumnFilter(filter) {
   if (!filter) return null;
   const condition = normalizeColumnFilterCondition(filter.condition);
-  if (filter.allowedValues) return { mode: "include", values: new Set(filter.allowedValues), condition };
   return {
     mode: filter.mode === "exclude" ? "exclude" : filter.mode === "all" ? "all" : "include",
     values: new Set(filter.values || []),
@@ -241,7 +210,6 @@ function isColumnFilterValueSelected(columnIndex, value) {
   const filter = getColumnFilter(columnIndex);
   if (!filter) return true;
   if (filter.mode === "all") return true;
-  if (filter.allowedValues) return filter.allowedValues.has(value);
   if (filter.mode === "exclude") return !filter.values.has(value);
   return filter.values.has(value);
 }
@@ -250,7 +218,6 @@ function getColumnFilterSelectedCount(columnIndex, allValues) {
   const filter = getColumnFilter(columnIndex);
   if (!filter) return allValues.length;
   if (filter.mode === "all") return allValues.length;
-  if (filter.allowedValues) return Math.min(filter.allowedValues.size, allValues.length);
   if (filter.mode === "exclude") return Math.max(0, allValues.length - filter.values.size);
   return Math.min(filter.values.size, allValues.length);
 }
@@ -342,13 +309,6 @@ function updateColumnFilterValues(columnIndex, items, checked, allValues = getCo
   normalizeColumnFilter(columnIndex, next, allValues);
 }
 
-function getActiveColumnFilters() {
-  return Object.entries(state.columnFilters).map(([columnKey, filter]) => ({
-    columnIndex: Number(columnKey),
-    filter,
-  }));
-}
-
 function clearColumnFilter(columnIndex) {
   if (columnIndex < 0) return;
   delete state.columnFilters[String(columnIndex)];
@@ -358,23 +318,6 @@ function clearColumnFilter(columnIndex) {
 function clearAllColumnFilters() {
   state.columnFilters = {};
   state.duplicateFilters = new Set();
-}
-
-function rowPassesHiddenRows(rowIndex) {
-  return !state.hiddenRows.has(rowIndex);
-}
-
-function rebuildVisibleRowPositionMap() {
-  // 大文件模式不能给几百万行都建 Map，改为在 getVisibleRowPosition 里按需记忆少量查询结果。
-  state.largeRowPositionMemo = new Map();
-  if (isLargeDataMode()) {
-    state.rowPositionMap = new Map();
-    return;
-  }
-  state.rowPositionMap = new Map();
-  state.viewIndices.forEach((rowIndex, position) => {
-    state.rowPositionMap.set(rowIndex, position);
-  });
 }
 
 function appendActiveFilterChip(label, onRemove) {
@@ -477,69 +420,166 @@ function renderFilteredRowStats() {
   updateExportPanel();
 }
 
-function computeViewSync(request = getViewQueryRequest()) {
-  const query = els.searchInput.value;
-  const matchedOnly = els.matchedOnlyInput.checked;
-  const activeColumnFilters = getActiveColumnFilters();
-  const duplicateCounts = new Map();
-  for (const columnIndex of request.duplicateColumns || []) {
-    duplicateCounts.set(Number(columnIndex), new Map());
+function excludeRows(rowIndexes, sourceLabel = "所选") {
+  const rowsToHide = [...new Set(rowIndexes || [])].filter((rowIndex) => Number.isInteger(rowIndex));
+  if (!rowsToHide.length) return;
+  const previousHiddenRows = new Set(state.hiddenRows);
+  for (const rowIndex of rowsToHide) {
+    state.hiddenRows.add(rowIndex);
   }
-  if (duplicateCounts.size) {
-    state.rows.forEach((row) => {
-      for (const [columnIndex, counts] of duplicateCounts) {
-        const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-        if (!value.trim()) continue;
-        counts.set(value, (counts.get(value) || 0) + 1);
-      }
+  recomputeView();
+  showToast(`已从${sourceLabel}中排除 ${rowsToHide.length.toLocaleString()} 行`, {
+    actionLabel: "撤销",
+    onAction: () => {
+      state.hiddenRows = previousHiddenRows;
+      recomputeView();
+    },
+  });
+}
+
+function getSelectedRowIndexes() {
+  const endpoints = getSelectionEndpoints();
+  if (!endpoints) return [];
+  return state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
+}
+
+function excludeSelectedRows() {
+  excludeRows(getSelectedRowIndexes());
+}
+
+function excludeSelectedRow() {
+  if (!state.selected) return;
+  excludeRows([state.selected.rowIndex], "当前视图");
+}
+
+function showHiddenRows() {
+  const previousHiddenRows = new Set(state.hiddenRows);
+  const restoredCount = previousHiddenRows.size;
+  state.hiddenRows = new Set();
+  recomputeView();
+  renderColumnFilterValues();
+  if (restoredCount) {
+    showToast(`已恢复 ${restoredCount.toLocaleString()} 个已排除行`, {
+      actionLabel: "撤销",
+      onAction: () => {
+        state.hiddenRows = previousHiddenRows;
+        recomputeView();
+      },
     });
   }
-  const matchedRows = [];
-  const viewIndices = [];
-
-  for (let index = 0; index < state.rows.length; index += 1) {
-    const row = state.rows[index];
-    if (!rowPassesHiddenRows(index)) continue;
-    if (!rowPassesColumnFilters(row, activeColumnFilters)) continue;
-    let passesDuplicateFilters = true;
-    for (const [columnIndex, counts] of duplicateCounts) {
-      const value = row[columnIndex] == null ? "" : String(row[columnIndex]);
-      if (!value.trim() || (counts.get(value) || 0) < 2) {
-        passesDuplicateFilters = false;
-        break;
-      }
-    }
-    if (!passesDuplicateFilters) continue;
-    const hit = query ? rowMatches(row) : false;
-    if (hit) matchedRows.push(index);
-    if (!query || !matchedOnly || hit) viewIndices.push(index);
-  }
-
-  if (state.sort.column >= 0 && state.sort.direction !== "none") {
-    const column = state.sort.column;
-    const direction = state.sort.direction === "asc" ? 1 : -1;
-    viewIndices.sort((a, b) => compareCells(state.rows[a][column], state.rows[b][column]) * direction);
-  }
-
-  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows, request };
 }
 
-function applyQueryResult(result) {
-  state.viewIndices = result.viewIndices && typeof result.viewIndices.length === "number" ? result.viewIndices : [];
-  state.matchedRows = isLargeDataMode()
-    ? result.matchedRows && typeof result.matchedRows.length === "number" ? result.matchedRows : new Uint32Array()
-    : new Set(Array.isArray(result.matchedRows) ? result.matchedRows : []);
-  rebuildVisibleRowPositionMap();
-  normalizeSelectionForCurrentView();
-  els.rightStatus.textContent = `${state.viewIndices.length} / ${state.rows.length} 行 · ${state.headers.length} 列`;
-  renderFilteredRowStats();
-  renderColumnOverview();
-  renderGrid();
+function clearAllFilters() {
+  clearAllColumnFilters();
+  state.hiddenRows = new Set();
+  state.rowWindow = { mode: "all" };
+  state.sort = { column: -1, direction: "none" };
+  els.searchInput.value = "";
+  els.searchColumnSelect.value = "-1";
+  els.matchedOnlyInput.checked = false;
+  closeColumnFilterMenu();
+  closeRowFilterPopover();
+  recomputeView();
   renderDetail();
+  showToast("已清除筛选、搜索和排序");
 }
 
-function recomputeView() {
-  const request = getViewQueryRequest();
-  if (runQueryInWorker(request)) return;
-  applyQueryResult(computeViewSync(request));
+function getRowWindowSummary(rowWindow = state.rowWindow) {
+  const normalized = normalizeRowWindow(rowWindow);
+  if (normalized.mode === "first") return `当前保留前 ${normalized.count.toLocaleString()} 行`;
+  if (normalized.mode === "range") {
+    return `当前保留第 ${normalized.start.toLocaleString()}～${normalized.end.toLocaleString()} 行`;
+  }
+  return "当前保留全部结果";
+}
+
+function syncRowFilterDraftControls() {
+  const mode = els.rowFilterModeSelect.value;
+  els.rowFilterCountLabel.hidden = mode !== "first";
+  els.rowFilterRangeFields.hidden = mode !== "range";
+  els.rowFilterStatus.classList.remove("error");
+  if (mode === "first") {
+    const count = Math.floor(Number(els.rowFilterCountInput.value));
+    els.rowFilterStatus.textContent = Number.isFinite(count) && count > 0
+      ? `将保留当前结果的前 ${count.toLocaleString()} 行`
+      : "请输入大于 0 的行数";
+  } else if (mode === "range") {
+    const start = Math.floor(Number(els.rowFilterStartInput.value));
+    const end = Math.floor(Number(els.rowFilterEndInput.value));
+    els.rowFilterStatus.textContent = Number.isFinite(start) && Number.isFinite(end) && start > 0 && end >= start
+      ? `将保留当前结果的第 ${start.toLocaleString()}～${end.toLocaleString()} 行`
+      : "请输入有效范围，结束行不能小于起始行";
+  } else {
+    els.rowFilterStatus.textContent = "当前保留全部结果";
+  }
+}
+
+function syncRowFilterControls() {
+  const rowWindow = normalizeRowWindow(state.rowWindow);
+  els.rowFilterModeSelect.value = rowWindow.mode;
+  if (rowWindow.mode === "first") els.rowFilterCountInput.value = String(rowWindow.count);
+  if (rowWindow.mode === "range") {
+    els.rowFilterStartInput.value = String(rowWindow.start);
+    els.rowFilterEndInput.value = String(rowWindow.end);
+  }
+  syncRowFilterDraftControls();
+}
+
+function closeRowFilterPopover() {
+  els.rowFilterPopover.classList.remove("open");
+  els.rowFilterButton.setAttribute("aria-expanded", "false");
+}
+
+function openRowFilterPopover(anchor = els.rowFilterButton) {
+  if (els.rowFilterButton.disabled) return;
+  closeClipboardImportPopover();
+  closeAddColumnPopover();
+  closeConcatenateColumnPopover();
+  closeColumnFilterMenu();
+  closeExportPopover();
+  els.columnsPopover.classList.remove("open");
+  els.columnsButton.setAttribute("aria-expanded", "false");
+  syncRowFilterControls();
+  els.rowFilterPopover.classList.add("open");
+  els.rowFilterButton.setAttribute("aria-expanded", "true");
+  const rect = anchor.getBoundingClientRect();
+  const width = els.rowFilterPopover.offsetWidth || 360;
+  const height = els.rowFilterPopover.offsetHeight || 330;
+  els.rowFilterPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+  els.rowFilterPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
+  setPopoverTransformOrigin(els.rowFilterPopover, rect);
+  els.rowFilterModeSelect.focus();
+}
+
+function applyRowFilter() {
+  const mode = els.rowFilterModeSelect.value;
+  let next = { mode: "all" };
+  if (mode === "first") {
+    const count = Math.floor(Number(els.rowFilterCountInput.value));
+    if (!Number.isFinite(count) || count < 1) {
+      els.rowFilterStatus.textContent = "请输入大于 0 的行数";
+      els.rowFilterStatus.classList.add("error");
+      return;
+    }
+    next = { mode: "first", count };
+  } else if (mode === "range") {
+    const start = Math.floor(Number(els.rowFilterStartInput.value));
+    const end = Math.floor(Number(els.rowFilterEndInput.value));
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < start) {
+      els.rowFilterStatus.textContent = "请输入有效范围，结束行不能小于起始行";
+      els.rowFilterStatus.classList.add("error");
+      return;
+    }
+    next = { mode: "range", start, end };
+  }
+  state.rowWindow = next;
+  recomputeView();
+  closeRowFilterPopover();
+  showToast(getRowWindowSummary(next));
+}
+
+function clearRowWindow() {
+  state.rowWindow = { mode: "all" };
+  recomputeView();
+  if (els.rowFilterPopover.classList.contains("open")) syncRowFilterControls();
 }

@@ -94,7 +94,6 @@ test("application script exposes Excel-like header filtering behavior", () => {
   assert.match(html, /clearAllFilters/, "missing global clear filters action");
   assert.match(html, /renderColumnOverview/, "missing column overview renderer");
   assert.match(html, /hiddenRows/, "missing hidden row state");
-  assert.match(html, /rowPassesHiddenRows/, "missing hidden row predicate");
   assert.match(html, /hideRowsByCurrentColumnFilter/, "missing header action to hide rows");
   assert.match(html, /dragColumn/, "missing draggable column reorder behavior");
   assert.match(html, /renderFilteredRowStats/, "missing filtered row stats renderer");
@@ -148,7 +147,7 @@ test("oversized XLSX files can be converted to CSV without SheetJS workbook load
   assert.match(html, /await offerXlsxCsvConversion\(file,\s*loadToken\)/, "Excel parse errors should offer XLSX to CSV conversion");
   assert.match(html, /xlsxConvertCsvButton\.addEventListener\("click",\s*convertSelectedXlsxSheetToCsv\)/, "conversion button should export selected sheet");
   const converterStart = html.indexOf("async function convertSelectedXlsxSheetToCsv()");
-  const converterEnd = html.indexOf("function normalizeTextParts", converterStart);
+  const converterEnd = html.indexOf("\n      }\n", converterStart);
   assert.ok(converterStart >= 0 && converterEnd > converterStart, "should isolate the XLSX conversion function body");
   const converterSource = html.slice(converterStart, converterEnd);
   assert.doesNotMatch(converterSource, /XLSX\.read/, "XLSX to CSV conversion should not load a SheetJS workbook");
@@ -606,8 +605,8 @@ test("large column filters avoid repeated full-table work", () => {
   assert.match(html, /\["number-gt", "number-gte", "number-lt", "number-lte", "number-eq"\]/, "missing numeric column conditions");
   assert.match(html, /condition:\s*filter\.condition \? \{ \.\.\.filter\.condition \} : null/, "advanced column filters should be sent to the query worker");
   assert.match(html, /mode:\s*"exclude"/, "filter model should support exclusions for mostly-selected large columns");
-  assert.match(html, /const activeColumnFilters = getActiveColumnFilters\(\)/, "row filtering should precompute active filters once");
-  assert.match(html, /rowPassesColumnFilters\(row,\s*activeColumnFilters\)/, "row filtering should reuse precomputed filters");
+  assert.match(html, /valueSet:\s*new Set\(filter\.values \|\| \[\]\)/, "row filtering should precompute filter value sets once");
+  assert.match(html, /rowPassesColumnFilters\(row,\s*filters\)/, "row filtering should reuse precomputed filters");
   assert.match(html, /const debouncedColumnFilterSearch = debounce\(/, "column filter search should be debounced");
   assert.match(html, /columnValueTokens:\s*new Map\(\)/, "unique-value requests should track tokens per column");
   assert.match(html, /columnValueTokenCounter:\s*0/, "unique-value requests should use a monotonic counter");
@@ -699,6 +698,7 @@ test("table query recomputation can run in a dedicated worker", () => {
   assert.match(html, /function applyQueryResult\(result\)/, "missing shared query result applier");
   assert.match(html, /if \(runQueryInWorker\(request\)\) return;/, "recomputeView should prefer the worker path");
   assert.match(html, /function computeViewSync\(request = getViewQueryRequest\(\)\)/, "missing main-thread query fallback");
+  assert.match(html, /function runQuery\(request\) \{\s*return runViewQuery\(/, "the query worker should run the same view query as the main-thread fallback");
   assert.match(html, /patchQueryWorkerCells\(changes\)/, "batch cell edits should patch worker data");
   assert.match(html, /patchQueryWorkerCells\(\[\{ rowIndex, columnIndex \}\]\)/, "single cell edits should patch worker data");
 });
@@ -901,7 +901,7 @@ test("cell details allow editing the selected cell", () => {
   assert.match(html, /function redoLastAction\(/, "missing redo action");
   assert.match(html, /function setManualHighlight\(/, "missing manual highlight writer");
   assert.match(html, /function getManualHighlightClass\(/, "missing manual highlight renderer helper");
-  assert.match(html, /state\.rows\[rowIndex\]\[columnIndex\]\s*=\s*nextValue/, "cell writer should update row data");
+  assert.match(html, /if \(row\) row\[columnIndex\] = nextValue;/, "cell writer should update row data without assuming the row is cached");
   assert.match(html, /state\.cellMeta\.delete\(`\$\{rowIndex\}:\$\{columnIndex\}`\)/, "editing should clear stale Excel metadata");
   assert.match(html, /invalidateColumnValueCache\(columnIndex\)/, "editing should invalidate the edited column cache");
   assert.match(html, /refreshIssuesAfterCellEdits\(new Set\(\[rowIndex\]\)\)/, "editing should refresh issues for the edited row");
@@ -921,7 +921,7 @@ test("cell details allow editing the selected cell", () => {
 
 test("filtered CSV export avoids building one giant joined string", () => {
   const start = html.indexOf("async function exportFilteredCsv(");
-  const end = html.indexOf("function copySelectedRow()", start);
+  const end = html.indexOf("\n      }\n", start);
   const source = html.slice(start, end);
   assert.match(source, /const parts = \[/, "CSV export should collect blob parts");
   assert.match(source, /parts\.push\(chunk\.join\(""\)\)/, "CSV export should flush row chunks");
@@ -1347,11 +1347,20 @@ test("Excel dependency is pinned, verified, and constrained by CSP", () => {
 test("build script composes application source fragments in dependency order", () => {
   const appSources = [
     "src/app/state.js",
+    "src/app/row-store.js",
+    "src/app/large-data.js",
     "src/app/file-io.js",
+    "src/app/xlsx-zip.js",
+    "src/app/dialogs.js",
     "src/app/filtering.js",
+    "src/app/view-query.js",
     "src/app/profile.js",
     "src/app/table.js",
+    "src/app/resize.js",
     "src/app/editing.js",
+    "src/app/recovery-draft.js",
+    "src/app/clipboard.js",
+    "src/app/content-preview.js",
     "src/app/columns.js",
     "src/app/import.js",
     "src/app/export.js",
