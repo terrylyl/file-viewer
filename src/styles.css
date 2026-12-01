@@ -1952,6 +1952,20 @@ mark {
 
 .concatenate-popover {
   width: min(760px, calc(100vw - 28px));
+  overflow: auto;
+}
+
+.concatenate-popover.open {
+  display: flex;
+  flex-direction: column;
+}
+
+.concatenate-popover > :not(.concatenate-rows) {
+  flex-shrink: 0;
+}
+
+.concatenate-popover .concatenate-rows {
+  min-height: calc(var(--control-height) + 16px);
 }
 
 .form-stack {

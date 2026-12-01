@@ -465,7 +465,14 @@ function renderConcatenateRows(options = {}) {
   animateConcatenateRowLayout(options.previousRects, options.enteringMotionId);
 }
 
-function openConcatenateColumnPopover(anchor) {
+let concatenatePopoverResizeObserver;
+
+function positionConcatenateColumnPopover() {
+  if (!els.concatenateColumnPopover.classList.contains("open")) return;
+  placeAnchoredPopover(els.concatenateColumnPopover, els.concatenateColumnButton.getBoundingClientRect());
+}
+
+function openConcatenateColumnPopover() {
   if (!state.headers.length) return;
   state.concatenateSchemes = loadConcatenateSchemes();
   els.concatenateColumnNameInput.value = "用户问题";
@@ -473,7 +480,6 @@ function openConcatenateColumnPopover(anchor) {
   setConcatenateValidation();
   renderConcatenateSchemeOptions();
   renderConcatenateRows();
-  const rect = anchor.getBoundingClientRect();
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeClipboardImportPopover();
@@ -482,12 +488,17 @@ function openConcatenateColumnPopover(anchor) {
   closeContextMenu();
   els.concatenateColumnPopover.classList.add("open");
   els.concatenateColumnButton.setAttribute("aria-expanded", "true");
-  placeAnchoredPopover(els.concatenateColumnPopover, rect);
+  positionConcatenateColumnPopover();
+  if (typeof ResizeObserver === "function") {
+    concatenatePopoverResizeObserver ??= new ResizeObserver(positionConcatenateColumnPopover);
+    concatenatePopoverResizeObserver.observe(els.concatenateColumnPopover);
+  }
   els.concatenateColumnNameInput.focus();
   els.concatenateColumnNameInput.select();
 }
 
 function closeConcatenateColumnPopover() {
+  concatenatePopoverResizeObserver?.disconnect();
   els.concatenateColumnPopover.classList.remove("open");
   els.concatenateColumnButton.setAttribute("aria-expanded", "false");
   setConcatenateValidation();

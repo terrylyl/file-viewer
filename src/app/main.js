@@ -400,7 +400,8 @@ els.columnsButton.addEventListener("click", (event) => {
   if (opened) placeAnchoredPopover(els.columnsPopover, rect);
 });
 els.addColumnButton.addEventListener("click", (event) => openAddColumnPopover(event.currentTarget));
-els.concatenateColumnButton.addEventListener("click", (event) => openConcatenateColumnPopover(event.currentTarget));
+els.concatenateColumnButton.addEventListener("click", openConcatenateColumnPopover);
+window.addEventListener("resize", positionConcatenateColumnPopover);
 els.rowFilterButton.addEventListener("click", (event) => openRowFilterPopover(event.currentTarget));
 els.closeRowFilterPopoverButton.addEventListener("click", closeRowFilterPopover);
 els.rowFilterModeSelect.addEventListener("change", syncRowFilterDraftControls);

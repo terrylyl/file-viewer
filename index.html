@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-sxq4XNyqHqV/iS+LkvEdgI7k6gtbErRGFLQ+4xa9yhE='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-X/v8MvZDZ0924mTSfTocaZxDN6slLmeuRtfS6Q3tFuo='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -1960,6 +1960,20 @@
 
       .concatenate-popover {
         width: min(760px, calc(100vw - 28px));
+        overflow: auto;
+      }
+
+      .concatenate-popover.open {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .concatenate-popover > :not(.concatenate-rows) {
+        flex-shrink: 0;
+      }
+
+      .concatenate-popover .concatenate-rows {
+        min-height: calc(var(--control-height) + 16px);
       }
 
       .form-stack {
@@ -17806,7 +17820,14 @@ self.onmessage = (event) => {
         animateConcatenateRowLayout(options.previousRects, options.enteringMotionId);
       }
 
-      function openConcatenateColumnPopover(anchor) {
+      let concatenatePopoverResizeObserver;
+
+      function positionConcatenateColumnPopover() {
+        if (!els.concatenateColumnPopover.classList.contains("open")) return;
+        placeAnchoredPopover(els.concatenateColumnPopover, els.concatenateColumnButton.getBoundingClientRect());
+      }
+
+      function openConcatenateColumnPopover() {
         if (!state.headers.length) return;
         state.concatenateSchemes = loadConcatenateSchemes();
         els.concatenateColumnNameInput.value = "用户问题";
@@ -17814,7 +17835,6 @@ self.onmessage = (event) => {
         setConcatenateValidation();
         renderConcatenateSchemeOptions();
         renderConcatenateRows();
-        const rect = anchor.getBoundingClientRect();
         els.columnsPopover.classList.remove("open");
         els.columnsButton.setAttribute("aria-expanded", "false");
         closeClipboardImportPopover();
@@ -17823,12 +17843,17 @@ self.onmessage = (event) => {
         closeContextMenu();
         els.concatenateColumnPopover.classList.add("open");
         els.concatenateColumnButton.setAttribute("aria-expanded", "true");
-        placeAnchoredPopover(els.concatenateColumnPopover, rect);
+        positionConcatenateColumnPopover();
+        if (typeof ResizeObserver === "function") {
+          concatenatePopoverResizeObserver ??= new ResizeObserver(positionConcatenateColumnPopover);
+          concatenatePopoverResizeObserver.observe(els.concatenateColumnPopover);
+        }
         els.concatenateColumnNameInput.focus();
         els.concatenateColumnNameInput.select();
       }
 
       function closeConcatenateColumnPopover() {
+        concatenatePopoverResizeObserver?.disconnect();
         els.concatenateColumnPopover.classList.remove("open");
         els.concatenateColumnButton.setAttribute("aria-expanded", "false");
         setConcatenateValidation();
@@ -19557,7 +19582,8 @@ self.onmessage = (event) => {
         if (opened) placeAnchoredPopover(els.columnsPopover, rect);
       });
       els.addColumnButton.addEventListener("click", (event) => openAddColumnPopover(event.currentTarget));
-      els.concatenateColumnButton.addEventListener("click", (event) => openConcatenateColumnPopover(event.currentTarget));
+      els.concatenateColumnButton.addEventListener("click", openConcatenateColumnPopover);
+      window.addEventListener("resize", positionConcatenateColumnPopover);
       els.rowFilterButton.addEventListener("click", (event) => openRowFilterPopover(event.currentTarget));
       els.closeRowFilterPopoverButton.addEventListener("click", closeRowFilterPopover);
       els.rowFilterModeSelect.addEventListener("change", syncRowFilterDraftControls);

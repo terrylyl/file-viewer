@@ -331,6 +331,8 @@ test("users can create concatenated columns", () => {
   assert.match(html, /renderConcatenateRows/, "missing concatenate row renderer");
   assert.match(html, /resolveConcatenateItems/, "missing concatenate item resolver");
   assert.match(html, /addConcatenatedColumn/, "missing concatenated column creator");
+  assert.match(html, /\.concatenate-popover\.open\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;/);
+  assert.match(html, /\.concatenate-rows\s*\{[^}]*overflow:\s*auto;/);
 });
 
 test("concatenate column selects stay stable during fast pointer use", () => {
