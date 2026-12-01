@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-uNWv12ky+EWCPCosb2jh1SawJyVgUBw7TVs+RDq5CG8='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-wUzuFEmlwWds7h6Qx65IhYXdpnUxzg0NXkUXlI+wL4c='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -7334,6 +7334,21 @@ function findCsvDelimiterAlternative(text, chosen, options = {}) {
   return best;
 }
 
+function evaluateCustomColumn(definition, rowIndex, getValue) {
+  if (definition.type === "add-concatenated") {
+    const fence = "```";
+    return definition.items.map(({ columnIndex, alias }) => {
+      const label = alias || `Column ${columnIndex + 1}`;
+      return `# ${label}\n${fence}markdown\n${getValue(columnIndex) ?? ""}\n${fence}`;
+    }).join("\n\n");
+  }
+  if (definition.type !== "add-derived") return "";
+  if (definition.mode === "sequence") return String(rowIndex + 1);
+  if (definition.mode === "copy") return String(getValue(definition.sourceColumnIndex) ?? "");
+  if (definition.mode === "constant") return String(definition.constantValue ?? "");
+  return "";
+}
+
 const INDEX_PREVIEW_SOURCE_BYTES = 4096;
 const INDEX_PREVIEW_CHARS = 500;
 // 多返回一个字符，主线程的 summarize() 才能区分"正好 500 字符"和"被截断了"。
@@ -9311,32 +9326,23 @@ function getOverrideKey(rowIndex, columnIndex) {
   return `${rowIndex}:${columnIndex}`;
 }
 
-function resolveRowValue(rowIndex, columnIndex, sourceRow, stack = new Set()) {
-  const key = getOverrideKey(rowIndex, columnIndex);
-  if (cellOverrides.has(key)) return cellOverrides.get(key);
-  if (columnIndex < sourceColumnCount) return String(sourceRow[columnIndex] ?? "");
-  if (stack.has(columnIndex)) return "";
-  const definition = virtualColumns.get(columnIndex);
-  if (!definition) return "";
-  stack.add(columnIndex);
-  let value = "";
-  if (definition.type === "add-derived") {
-    if (definition.mode === "sequence") value = String(rowIndex + 1);
-    else if (definition.mode === "copy") value = resolveRowValue(rowIndex, Number(definition.sourceColumnIndex), sourceRow, stack);
-    else if (definition.mode === "constant") value = String(definition.constantValue ?? "");
-  } else if (definition.type === "add-concatenated") {
-    value = (definition.items || []).map((item) => {
-      const itemColumnIndex = Number(item.columnIndex);
-      const alias = item.alias || `Column ${itemColumnIndex + 1}`;
-      return `# ${alias}\n\`\`\`markdown\n${resolveRowValue(rowIndex, itemColumnIndex, sourceRow, stack)}\n\`\`\``;
-    }).join("\n\n");
+function materializeIndexedRow(rowIndex, sourceRow, previewChars = 0) {
+  const visiting = new Set();
+  function getValue(columnIndex) {
+    const key = getOverrideKey(rowIndex, columnIndex);
+    if (cellOverrides.has(key)) {
+      const value = cellOverrides.get(key);
+      return previewChars ? value.slice(0, previewChars) : value;
+    }
+    if (columnIndex < sourceColumnCount) return String(sourceRow[columnIndex] ?? "");
+    const definition = virtualColumns.get(columnIndex);
+    if (!definition || visiting.has(columnIndex)) return "";
+    visiting.add(columnIndex);
+    const value = evaluateCustomColumn(definition, rowIndex, getValue);
+    visiting.delete(columnIndex);
+    return previewChars ? value.slice(0, previewChars) : value;
   }
-  stack.delete(columnIndex);
-  return value;
-}
-
-function materializeRow(rowIndex, sourceRow) {
-  return Array.from({ length: headers.length }, (_, columnIndex) => resolveRowValue(rowIndex, columnIndex, sourceRow));
+  return Array.from({ length: headers.length }, (_, columnIndex) => getValue(columnIndex));
 }
 
 async function readIndexedRows(indices, batches = null) {
@@ -9351,35 +9357,11 @@ async function readIndexedRows(indices, batches = null) {
       } else {
         sourceRow = decodeCsvRowFromBuffer(rowIndex, bytes, batch.start);
       }
-      rowsByIndex.set(rowIndex, materializeRow(rowIndex, sourceRow));
+      rowsByIndex.set(rowIndex, materializeIndexedRow(rowIndex, sourceRow));
     }
   }
   const requested = indices || (batches || []).flatMap((batch) => batch.rows);
   return requested.filter((rowIndex) => rowsByIndex.has(rowIndex)).map((rowIndex) => ({ rowIndex, row: rowsByIndex.get(rowIndex) }));
-}
-
-function resolvePreviewValue(rowIndex, columnIndex, sourcePreview, stack = new Set()) {
-  const key = getOverrideKey(rowIndex, columnIndex);
-  if (cellOverrides.has(key)) return String(cellOverrides.get(key)).slice(0, INDEX_PREVIEW_SLICE_CHARS);
-  if (columnIndex < sourceColumnCount) return String(sourcePreview[columnIndex] ?? "");
-  if (stack.has(columnIndex)) return "";
-  const definition = virtualColumns.get(columnIndex);
-  if (!definition) return "";
-  stack.add(columnIndex);
-  let value = "";
-  if (definition.type === "add-derived") {
-    if (definition.mode === "sequence") value = String(rowIndex + 1);
-    else if (definition.mode === "copy") value = resolvePreviewValue(rowIndex, Number(definition.sourceColumnIndex), sourcePreview, stack);
-    else if (definition.mode === "constant") value = String(definition.constantValue ?? "");
-  } else if (definition.type === "add-concatenated") {
-    value = (definition.items || []).map((item) => {
-      const itemColumnIndex = Number(item.columnIndex);
-      const alias = item.alias || `Column ${itemColumnIndex + 1}`;
-      return `# ${alias}\n\`\`\`markdown\n${resolvePreviewValue(rowIndex, itemColumnIndex, sourcePreview, stack)}\n\`\`\``;
-    }).join("\n\n");
-  }
-  stack.delete(columnIndex);
-  return value.slice(0, INDEX_PREVIEW_SLICE_CHARS);
 }
 
 // 预览按需从原文件读，不再为全表常驻预览字符串——那是大文件内存的主要来源。
@@ -9460,14 +9442,15 @@ async function getRowPreviews(indices) {
       (_, columnIndex) => getCellByteLengthForRow(rowIndex, columnIndex),
     );
     const truncated = sourceRow.map((value) => String(value ?? "").slice(0, INDEX_PREVIEW_SLICE_CHARS));
+    const row = materializeIndexedRow(rowIndex, truncated, INDEX_PREVIEW_SLICE_CHARS);
     return {
       rowIndex,
-      row: Array.from({ length: headers.length }, (_, columnIndex) => resolvePreviewValue(rowIndex, columnIndex, truncated)),
-      lengths: Array.from({ length: headers.length }, (_, columnIndex) => {
+      row,
+      lengths: row.map((value, columnIndex) => {
         const override = cellOverrides.get(getOverrideKey(rowIndex, columnIndex));
         if (override != null) return String(override).length;
         if (columnIndex < sourceColumnCount) return sourceLengths[columnIndex] || 0;
-        return resolvePreviewValue(rowIndex, columnIndex, truncated).length;
+        return value.length;
       }),
     };
   });
@@ -11862,6 +11845,21 @@ self.onmessage = (event) => {
         // 自定义范围保持用户排的顺序，"第 N 份"才对得上 _partN
         if (mode === "custom") return clampExportRanges(plan.ranges, total);
         return [{ start: 1, end: total }];
+      }
+
+      function evaluateCustomColumn(definition, rowIndex, getValue) {
+        if (definition.type === "add-concatenated") {
+          const fence = "```";
+          return definition.items.map(({ columnIndex, alias }) => {
+            const label = alias || `Column ${columnIndex + 1}`;
+            return `# ${label}\n${fence}markdown\n${getValue(columnIndex) ?? ""}\n${fence}`;
+          }).join("\n\n");
+        }
+        if (definition.type !== "add-derived") return "";
+        if (definition.mode === "sequence") return String(rowIndex + 1);
+        if (definition.mode === "copy") return String(getValue(definition.sourceColumnIndex) ?? "");
+        if (definition.mode === "constant") return String(definition.constantValue ?? "");
+        return "";
       }
 
       const PREVIEW_LIMIT = 500;
@@ -17430,18 +17428,6 @@ self.onmessage = (event) => {
         els.concatenateValidationStatus.textContent = errors.join("\n");
       }
 
-      function buildConcatenatedValue(items, row) {
-        const markdownFence = "```markdown";
-        const closingFence = "```";
-        return items
-          .map((item) => {
-            const alias = item.alias || state.headers[item.columnIndex] || `Column ${item.columnIndex + 1}`;
-            const value = row[item.columnIndex] == null ? "" : String(row[item.columnIndex]);
-            return `# ${alias}\n${markdownFence}\n${value}\n${closingFence}`;
-          })
-          .join("\n\n");
-      }
-
       function resolveConcatenateItems(items) {
         const errors = [];
         const resolved = [];
@@ -17823,28 +17809,22 @@ self.onmessage = (event) => {
         const columnName = String(name || "").trim() || getNextColumnName();
         const source = Number(sourceColumnIndex);
         const shouldCopy = mode === "copy" && Number.isInteger(source) && source >= 0 && source < columnIndex;
-        const sharedValue = String(constantValue ?? "");
+        const definition = {
+          type: "add-derived",
+          mode,
+          sourceColumnIndex: shouldCopy ? source : -1,
+          constantValue,
+        };
         if (isLargeDataMode()) {
           els.leftStatus.textContent = `正在生成列：${columnName}`;
           await runLargeDataMutation("transform-columns", { operation: {
-            type: "add-derived",
+            ...definition,
             columnIndex,
-            mode,
-            sourceColumnIndex: source,
-            constantValue: sharedValue,
             headers: [...state.headers, columnName],
           } });
         } else {
           state.rows.forEach((row, rowIndex) => {
-            if (mode === "sequence") {
-              row[columnIndex] = String(rowIndex + 1);
-            } else if (shouldCopy) {
-              row[columnIndex] = row[source] == null ? "" : String(row[source]);
-            } else if (mode === "constant") {
-              row[columnIndex] = sharedValue;
-            } else {
-              row[columnIndex] = "";
-            }
+            row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
           });
 
           if (shouldCopy && state.cellMeta?.size) {
@@ -17865,17 +17845,17 @@ self.onmessage = (event) => {
         if (!state.headers.length || !items.length) return;
         const columnIndex = state.headers.length;
         const columnName = String(name || "").trim() || "用户问题";
+        const definition = { type: "add-concatenated", items };
         if (isLargeDataMode()) {
           els.leftStatus.textContent = `正在生成拼接列：${columnName}`;
           await runLargeDataMutation("transform-columns", { operation: {
-            type: "add-concatenated",
+            ...definition,
             columnIndex,
-            items,
             headers: [...state.headers, columnName],
           } });
         } else {
-          state.rows.forEach((row) => {
-            row[columnIndex] = buildConcatenatedValue(items, row);
+          state.rows.forEach((row, rowIndex) => {
+            row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
           });
         }
         saveConcatenateScheme({ name: columnName, items });

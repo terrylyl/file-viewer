@@ -155,6 +155,39 @@ test("indexed worker distinguishes read errors from query errors for the same to
   ]);
 });
 
+test("indexed derived columns share exact values and bounded previews through nested sources", async () => {
+  const { context, messages } = loadLargeWorker();
+  const text = "source".repeat(200);
+  await context.self.onmessage({ data: { kind: "load-large-file", file: createFile(`id,note\n1,${text}`), fileKind: "CSV" } });
+  for (const [index, definition] of [
+    { type: "add-derived", mode: "copy", sourceColumnIndex: 1 },
+    { type: "add-derived", mode: "sequence" },
+    { type: "add-derived", mode: "constant", constantValue: "literal" },
+    { type: "add-concatenated", items: [{ columnIndex: 3, alias: "Row" }, { columnIndex: 2, alias: "Copy" }] },
+  ].entries()) {
+    const headers = ["id", "note", "copy", "seq", "constant", "combo"].slice(0, index + 3);
+    await context.self.onmessage({ data: {
+      kind: "transform-columns", token: index + 1, operation: { ...definition, columnIndex: index + 2, headers },
+    } });
+  }
+  await context.self.onmessage({ data: { kind: "get-rows", token: 5, indices: [0] } });
+  const exact = messages.at(-1).rows[0].row;
+  const prefix = "# Row\n```markdown\n1\n```\n\n# Copy\n```markdown\n";
+  assert.deepEqual([...exact], ["1", text, text, "1", "literal", prefix + text + "\n```"]);
+  await context.self.onmessage({ data: { kind: "get-previews", token: 6, indices: [0] } });
+  const preview = messages.at(-1).rows[0];
+  assert.equal(preview.row[2], exact[2].slice(0, preview.row[2].length));
+  assert.equal(preview.row[5], exact[5].slice(0, preview.row[5].length));
+  assert.ok(preview.row[5].length > 500 && preview.row[5].length < exact[5].length);
+  assert.equal(preview.lengths[5], preview.row[5].length);
+
+  await context.self.onmessage({ data: {
+    kind: "patch-cells", token: 7, changes: [{ rowIndex: 0, columnIndex: 1, value: "edited" }],
+  } });
+  await context.self.onmessage({ data: { kind: "get-cell", token: 8, rowIndex: 0, columnIndex: 5 } });
+  assert.equal(messages.at(-1).cell.value, prefix + "edited\n```");
+});
+
 test("large data worker uses the tolerant CSV parser across stream chunk boundaries", async () => {
   const { context, messages } = loadLargeWorker();
   const text = [

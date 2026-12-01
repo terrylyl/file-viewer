@@ -119,6 +119,33 @@ test("a failed indexed cell read settles only its own request and permits a retr
   assert.equal((await retry).value, "zero");
 });
 
+test("ordinary custom columns materialize values and preserve copied Excel metadata", async () => {
+  const { context, state } = createLargeDataApp();
+  state.largeData = null;
+  state.rows = [["1", "first"], ["2", "second"]];
+  state.cellMeta.set("0:1", { type: "string" });
+  vm.runInContext(["../src/shared/custom-columns.js", "../src/app/columns.js"]
+    .map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n"), context);
+  context.registerAppendedColumn = (name) => state.headers.push(name);
+  context.closeAddColumnPopover = () => {};
+  context.closeConcatenateColumnPopover = () => {};
+  context.saveConcatenateScheme = () => {};
+
+  await context.addDerivedColumn({ name: "Copy", mode: "copy", sourceColumnIndex: 1 });
+  await context.addDerivedColumn({ name: "Sequence", mode: "sequence" });
+  await context.addDerivedColumn({ name: "Constant", mode: "constant", constantValue: 0 });
+  await context.addConcatenatedColumn({ name: "Combined", items: [
+    { columnIndex: 3, alias: "Row" }, { columnIndex: 2, alias: "Copy" },
+  ] });
+  assert.deepEqual(state.rows.map((row) => row.slice(2, 5)), [["first", "1", "0"], ["second", "2", "0"]]);
+  const expected = "# Row\n```markdown\n1\n```\n\n# Copy\n```markdown\nfirst\n```";
+  assert.equal(state.rows[0][5], expected);
+  assert.equal(state.cellMeta.get("0:2").type, "string");
+  assert.notEqual(state.cellMeta.get("0:2"), state.cellMeta.get("0:1"));
+  state.rows[0][1] = "edited";
+  assert.equal(state.rows[0][2], "first");
+});
+
 test("restoring a draft in large-file mode reads the real original before writing an uncached row", async () => {
   const { context, state, posted, calls, replyCell } = createLargeDataApp();
   state.pendingRecoveryDraft = { key: "draft-key", changes: [{ rowIndex: 2, columnIndex: 1, value: "edited" }] };

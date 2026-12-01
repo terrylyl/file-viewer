@@ -403,18 +403,6 @@ function setConcatenateValidation(errors = []) {
   els.concatenateValidationStatus.textContent = errors.join("\n");
 }
 
-function buildConcatenatedValue(items, row) {
-  const markdownFence = "```markdown";
-  const closingFence = "```";
-  return items
-    .map((item) => {
-      const alias = item.alias || state.headers[item.columnIndex] || `Column ${item.columnIndex + 1}`;
-      const value = row[item.columnIndex] == null ? "" : String(row[item.columnIndex]);
-      return `# ${alias}\n${markdownFence}\n${value}\n${closingFence}`;
-    })
-    .join("\n\n");
-}
-
 function resolveConcatenateItems(items) {
   const errors = [];
   const resolved = [];
@@ -796,28 +784,22 @@ async function addDerivedColumn({ name, mode, sourceColumnIndex, constantValue }
   const columnName = String(name || "").trim() || getNextColumnName();
   const source = Number(sourceColumnIndex);
   const shouldCopy = mode === "copy" && Number.isInteger(source) && source >= 0 && source < columnIndex;
-  const sharedValue = String(constantValue ?? "");
+  const definition = {
+    type: "add-derived",
+    mode,
+    sourceColumnIndex: shouldCopy ? source : -1,
+    constantValue,
+  };
   if (isLargeDataMode()) {
     els.leftStatus.textContent = `正在生成列：${columnName}`;
     await runLargeDataMutation("transform-columns", { operation: {
-      type: "add-derived",
+      ...definition,
       columnIndex,
-      mode,
-      sourceColumnIndex: source,
-      constantValue: sharedValue,
       headers: [...state.headers, columnName],
     } });
   } else {
     state.rows.forEach((row, rowIndex) => {
-      if (mode === "sequence") {
-        row[columnIndex] = String(rowIndex + 1);
-      } else if (shouldCopy) {
-        row[columnIndex] = row[source] == null ? "" : String(row[source]);
-      } else if (mode === "constant") {
-        row[columnIndex] = sharedValue;
-      } else {
-        row[columnIndex] = "";
-      }
+      row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
     });
 
     if (shouldCopy && state.cellMeta?.size) {
@@ -838,17 +820,17 @@ async function addConcatenatedColumn({ name, items }) {
   if (!state.headers.length || !items.length) return;
   const columnIndex = state.headers.length;
   const columnName = String(name || "").trim() || "用户问题";
+  const definition = { type: "add-concatenated", items };
   if (isLargeDataMode()) {
     els.leftStatus.textContent = `正在生成拼接列：${columnName}`;
     await runLargeDataMutation("transform-columns", { operation: {
-      type: "add-concatenated",
+      ...definition,
       columnIndex,
-      items,
       headers: [...state.headers, columnName],
     } });
   } else {
-    state.rows.forEach((row) => {
-      row[columnIndex] = buildConcatenatedValue(items, row);
+    state.rows.forEach((row, rowIndex) => {
+      row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
     });
   }
   saveConcatenateScheme({ name: columnName, items });

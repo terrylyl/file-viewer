@@ -398,7 +398,7 @@ Duplicate-value filters use exact non-empty cell strings and count duplicates ac
 - Copy existing column.
 - Constant user-configured content.
 
-Any new derived mode should update only this function and the add-column UI unless it needs a new shared state model.
+`src/shared/custom-columns.js` 负责派生与拼接列的取值规则。普通文件在创建列时填入值，索引文件在读取时按定义求值；预览仍保留逐层截断。新增模式从共享求值器和添加列界面入手。
 
 ### Concatenated Columns
 
@@ -487,6 +487,7 @@ src/
    ├─ column-profile.js
    ├─ filters.js
    ├─ issues.js
+   ├─ custom-columns.js
    ├─ excel-utils.js
    └─ export-split.js
 ```

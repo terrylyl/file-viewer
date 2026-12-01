@@ -1975,32 +1975,23 @@ function getOverrideKey(rowIndex, columnIndex) {
   return `${rowIndex}:${columnIndex}`;
 }
 
-function resolveRowValue(rowIndex, columnIndex, sourceRow, stack = new Set()) {
-  const key = getOverrideKey(rowIndex, columnIndex);
-  if (cellOverrides.has(key)) return cellOverrides.get(key);
-  if (columnIndex < sourceColumnCount) return String(sourceRow[columnIndex] ?? "");
-  if (stack.has(columnIndex)) return "";
-  const definition = virtualColumns.get(columnIndex);
-  if (!definition) return "";
-  stack.add(columnIndex);
-  let value = "";
-  if (definition.type === "add-derived") {
-    if (definition.mode === "sequence") value = String(rowIndex + 1);
-    else if (definition.mode === "copy") value = resolveRowValue(rowIndex, Number(definition.sourceColumnIndex), sourceRow, stack);
-    else if (definition.mode === "constant") value = String(definition.constantValue ?? "");
-  } else if (definition.type === "add-concatenated") {
-    value = (definition.items || []).map((item) => {
-      const itemColumnIndex = Number(item.columnIndex);
-      const alias = item.alias || `Column ${itemColumnIndex + 1}`;
-      return `# ${alias}\n\`\`\`markdown\n${resolveRowValue(rowIndex, itemColumnIndex, sourceRow, stack)}\n\`\`\``;
-    }).join("\n\n");
+function materializeIndexedRow(rowIndex, sourceRow, previewChars = 0) {
+  const visiting = new Set();
+  function getValue(columnIndex) {
+    const key = getOverrideKey(rowIndex, columnIndex);
+    if (cellOverrides.has(key)) {
+      const value = cellOverrides.get(key);
+      return previewChars ? value.slice(0, previewChars) : value;
+    }
+    if (columnIndex < sourceColumnCount) return String(sourceRow[columnIndex] ?? "");
+    const definition = virtualColumns.get(columnIndex);
+    if (!definition || visiting.has(columnIndex)) return "";
+    visiting.add(columnIndex);
+    const value = evaluateCustomColumn(definition, rowIndex, getValue);
+    visiting.delete(columnIndex);
+    return previewChars ? value.slice(0, previewChars) : value;
   }
-  stack.delete(columnIndex);
-  return value;
-}
-
-function materializeRow(rowIndex, sourceRow) {
-  return Array.from({ length: headers.length }, (_, columnIndex) => resolveRowValue(rowIndex, columnIndex, sourceRow));
+  return Array.from({ length: headers.length }, (_, columnIndex) => getValue(columnIndex));
 }
 
 async function readIndexedRows(indices, batches = null) {
@@ -2015,35 +2006,11 @@ async function readIndexedRows(indices, batches = null) {
       } else {
         sourceRow = decodeCsvRowFromBuffer(rowIndex, bytes, batch.start);
       }
-      rowsByIndex.set(rowIndex, materializeRow(rowIndex, sourceRow));
+      rowsByIndex.set(rowIndex, materializeIndexedRow(rowIndex, sourceRow));
     }
   }
   const requested = indices || (batches || []).flatMap((batch) => batch.rows);
   return requested.filter((rowIndex) => rowsByIndex.has(rowIndex)).map((rowIndex) => ({ rowIndex, row: rowsByIndex.get(rowIndex) }));
-}
-
-function resolvePreviewValue(rowIndex, columnIndex, sourcePreview, stack = new Set()) {
-  const key = getOverrideKey(rowIndex, columnIndex);
-  if (cellOverrides.has(key)) return String(cellOverrides.get(key)).slice(0, INDEX_PREVIEW_SLICE_CHARS);
-  if (columnIndex < sourceColumnCount) return String(sourcePreview[columnIndex] ?? "");
-  if (stack.has(columnIndex)) return "";
-  const definition = virtualColumns.get(columnIndex);
-  if (!definition) return "";
-  stack.add(columnIndex);
-  let value = "";
-  if (definition.type === "add-derived") {
-    if (definition.mode === "sequence") value = String(rowIndex + 1);
-    else if (definition.mode === "copy") value = resolvePreviewValue(rowIndex, Number(definition.sourceColumnIndex), sourcePreview, stack);
-    else if (definition.mode === "constant") value = String(definition.constantValue ?? "");
-  } else if (definition.type === "add-concatenated") {
-    value = (definition.items || []).map((item) => {
-      const itemColumnIndex = Number(item.columnIndex);
-      const alias = item.alias || `Column ${itemColumnIndex + 1}`;
-      return `# ${alias}\n\`\`\`markdown\n${resolvePreviewValue(rowIndex, itemColumnIndex, sourcePreview, stack)}\n\`\`\``;
-    }).join("\n\n");
-  }
-  stack.delete(columnIndex);
-  return value.slice(0, INDEX_PREVIEW_SLICE_CHARS);
 }
 
 // 预览按需从原文件读，不再为全表常驻预览字符串——那是大文件内存的主要来源。
@@ -2124,14 +2091,15 @@ async function getRowPreviews(indices) {
       (_, columnIndex) => getCellByteLengthForRow(rowIndex, columnIndex),
     );
     const truncated = sourceRow.map((value) => String(value ?? "").slice(0, INDEX_PREVIEW_SLICE_CHARS));
+    const row = materializeIndexedRow(rowIndex, truncated, INDEX_PREVIEW_SLICE_CHARS);
     return {
       rowIndex,
-      row: Array.from({ length: headers.length }, (_, columnIndex) => resolvePreviewValue(rowIndex, columnIndex, truncated)),
-      lengths: Array.from({ length: headers.length }, (_, columnIndex) => {
+      row,
+      lengths: row.map((value, columnIndex) => {
         const override = cellOverrides.get(getOverrideKey(rowIndex, columnIndex));
         if (override != null) return String(override).length;
         if (columnIndex < sourceColumnCount) return sourceLengths[columnIndex] || 0;
-        return resolvePreviewValue(rowIndex, columnIndex, truncated).length;
+        return value.length;
       }),
     };
   });

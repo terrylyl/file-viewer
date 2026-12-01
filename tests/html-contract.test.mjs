@@ -312,8 +312,6 @@ test("users can add a constant-value derived column", () => {
   assert.match(html, /newColumnModeSelect\.value === "constant"/, "constant mode should toggle its input");
   assert.match(html, /constantValue:\s*els\.constantColumnValueInput\.value/, "constant value should be passed into addDerivedColumn");
   assert.match(html, /function addDerivedColumn\(\{ name, mode, sourceColumnIndex, constantValue \}\)/, "derived column creator should accept constantValue");
-  assert.match(html, /const sharedValue = String\(constantValue \?\? ""\)/, "constant value should be normalized once");
-  assert.match(html, /mode === "constant"[\s\S]*?row\[columnIndex\] = sharedValue/, "constant mode should fill every row with the same configured value");
 });
 
 test("users can create concatenated columns", () => {
@@ -335,10 +333,7 @@ test("users can create concatenated columns", () => {
   assert.match(html, /openConcatenateColumnPopover/, "missing concatenate popover opener");
   assert.match(html, /renderConcatenateRows/, "missing concatenate row renderer");
   assert.match(html, /resolveConcatenateItems/, "missing concatenate item resolver");
-  assert.match(html, /buildConcatenatedValue/, "missing concatenated value builder");
   assert.match(html, /addConcatenatedColumn/, "missing concatenated column creator");
-  assert.match(html, /```markdown/, "concatenated output should include markdown fences");
-  assert.match(html, /join\("\\n\\n"\)/, "concatenated blocks should be separated by a blank line");
 });
 
 test("concatenate column selects stay stable during fast pointer use", () => {
