@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const app = ["shared/issues", "shared/filters", "app/state", "app/row-store", "app/visible-rows", "app/filtering", "app/profile", "app/view-query", "app/columns", "app/dataset"]
+const app = ["shared/issues", "shared/filters", "shared/column-profile", "app/state", "app/row-store", "app/visible-rows", "app/filtering", "app/profile", "app/view-query", "app/columns", "app/dataset"]
   .map((name) => readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8")).join("\n\n");
 
 function createWorkspace() {
@@ -85,6 +85,11 @@ test("a stopped ordinary query worker releases column scans and ignores late res
   const workspace = createWorkspace();
   const { context, els, state, visibleRows, replies } = workspace;
   prepareQuery(workspace);
+  const pendingLocalScans = [];
+  context.window.setTimeout = (callback) => pendingLocalScans.push(callback);
+  state.detailMode = "profile";
+  state.profileColumnIndex = 0;
+  context.renderColumnProfile = () => context.requestColumnProfile(0);
   const worker = {
     postMessage() {},
     terminate() { this.stopped = true; },
@@ -96,10 +101,15 @@ test("a stopped ordinary query worker releases column scans and ignores late res
   context.requestColumnProfile(0);
   assert.equal(state.columnValuePending.size, 1);
   assert.equal(state.columnProfilePending.size, 1);
+  const obsoleteProfileToken = state.columnProfileTokens.get("0");
   worker.onerror({ message: "worker stopped" });
   assert.equal(state.columnValuePending.size, 0);
+  assert.notEqual(state.columnProfileTokens.get("0"), obsoleteProfileToken);
+  assert.equal(pendingLocalScans.length, 1);
+  pendingLocalScans[0]();
   assert.equal(state.columnProfilePending.size, 0);
-  assert.deepEqual(replies, [[0, "worker stopped"]]);
+  assert.equal(state.columnProfileCache.get("0").rowCount, 2);
+  assert.deepEqual(replies, [[0, undefined]]);
   assert.deepEqual([...visibleRows], [1]);
   assert.equal(state.queryWorker, null);
   assert.ok(worker.stopped);

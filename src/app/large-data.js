@@ -234,7 +234,7 @@ function initializeLargeDataWorker(worker, result) {
     data.workerError = new Error(message);
     worker.terminate();
     rejectLargeDataRequests(data, data.workerError);
-    failPendingColumnScans(message);
+    settlePendingColumnScans("error", message);
     els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
   };
   worker.onerror = (event) => {

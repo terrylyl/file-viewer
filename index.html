@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-sVmVGtNoZaOYb3yHVDb+UnF0KntpFY6qhh/BWvhRIO8='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-sxq4XNyqHqV/iS+LkvEdgI7k6gtbErRGFLQ+4xa9yhE='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12572,7 +12572,7 @@ self.onmessage = (event) => {
           data.workerError = new Error(message);
           worker.terminate();
           rejectLargeDataRequests(data, data.workerError);
-          failPendingColumnScans(message);
+          settlePendingColumnScans("error", message);
           els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
         };
         worker.onerror = (event) => {
@@ -13967,12 +13967,13 @@ self.onmessage = (event) => {
         return applyColumnValueReply(message, columnFilterMenu.onValuesReply) || applyColumnProfileReply(message);
       }
 
-      function failPendingColumnScans(message) {
-        for (const [columnKey, token] of state.columnValueTokens) {
-          applyColumnScanReply({ type: "unique-values-error", token, columnIndex: Number(columnKey), message });
+      function settlePendingColumnScans(outcome, message) {
+        // 活动界面可以在收到取消回执时重发请求。只结算当前这批 token。
+        for (const [columnKey, token] of [...state.columnValueTokens]) {
+          applyColumnScanReply({ type: `unique-values-${outcome}`, token, columnIndex: Number(columnKey), message });
         }
-        for (const [columnKey, token] of state.columnProfileTokens) {
-          applyColumnScanReply({ type: "column-profile-error", token, columnIndex: Number(columnKey), message });
+        for (const [columnKey, token] of [...state.columnProfileTokens]) {
+          applyColumnScanReply({ type: `column-profile-${outcome}`, token, columnIndex: Number(columnKey), message });
         }
       }
 
@@ -14001,7 +14002,7 @@ self.onmessage = (event) => {
         const useInMemoryQuery = (message) => {
           if (worker !== state.queryWorker) return;
           terminateQueryWorker();
-          failPendingColumnScans(message);
+          settlePendingColumnScans("cancelled");
           els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
           recomputeView();
         };
@@ -17313,8 +17314,12 @@ self.onmessage = (event) => {
 
         function onValuesReply(columnIndex, error) {
           if (activeColumnIndex !== columnIndex) return;
-          if (error !== undefined) els.columnFilterSummary.textContent = `本列值统计失败：${error}`;
-          else renderValues();
+          if (error !== undefined) {
+            els.columnFilterSummary.textContent = `本列值统计失败：${error}`;
+            els.columnFilterValues.innerHTML = "";
+            return;
+          }
+          renderValues({ syncControls: false });
         }
 
         return Object.freeze({

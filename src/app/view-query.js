@@ -20,12 +20,13 @@ function applyColumnScanReply(message) {
   return applyColumnValueReply(message, columnFilterMenu.onValuesReply) || applyColumnProfileReply(message);
 }
 
-function failPendingColumnScans(message) {
-  for (const [columnKey, token] of state.columnValueTokens) {
-    applyColumnScanReply({ type: "unique-values-error", token, columnIndex: Number(columnKey), message });
+function settlePendingColumnScans(outcome, message) {
+  // 活动界面可以在收到取消回执时重发请求。只结算当前这批 token。
+  for (const [columnKey, token] of [...state.columnValueTokens]) {
+    applyColumnScanReply({ type: `unique-values-${outcome}`, token, columnIndex: Number(columnKey), message });
   }
-  for (const [columnKey, token] of state.columnProfileTokens) {
-    applyColumnScanReply({ type: "column-profile-error", token, columnIndex: Number(columnKey), message });
+  for (const [columnKey, token] of [...state.columnProfileTokens]) {
+    applyColumnScanReply({ type: `column-profile-${outcome}`, token, columnIndex: Number(columnKey), message });
   }
 }
 
@@ -54,7 +55,7 @@ function seedQueryWorker() {
   const useInMemoryQuery = (message) => {
     if (worker !== state.queryWorker) return;
     terminateQueryWorker();
-    failPendingColumnScans(message);
+    settlePendingColumnScans("cancelled");
     els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
     recomputeView();
   };

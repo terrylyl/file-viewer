@@ -231,8 +231,12 @@ const columnFilterMenu = (() => {
 
   function onValuesReply(columnIndex, error) {
     if (activeColumnIndex !== columnIndex) return;
-    if (error !== undefined) els.columnFilterSummary.textContent = `本列值统计失败：${error}`;
-    else renderValues();
+    if (error !== undefined) {
+      els.columnFilterSummary.textContent = `本列值统计失败：${error}`;
+      els.columnFilterValues.innerHTML = "";
+      return;
+    }
+    renderValues({ syncControls: false });
   }
 
   return Object.freeze({

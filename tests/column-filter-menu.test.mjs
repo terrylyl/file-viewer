@@ -105,10 +105,14 @@ test("the menu retains an empty condition draft and routes scan errors to the ac
   assert.equal(state.columnFilters[0], undefined);
   assert.equal(els.columnConditionOperatorSelect.value, "number-gte");
   assert.equal(els.columnConditionValueInput.value, "");
+  menu.onValuesReply(0);
+  assert.equal(els.columnConditionOperatorSelect.value, "number-gte");
+  assert.equal(els.columnConditionValueInput.value, "");
   menu.onValuesReply(1, "wrong column");
   assert.doesNotMatch(els.columnFilterSummary.textContent, /wrong column/);
   menu.onValuesReply(0, "active column");
   assert.match(els.columnFilterSummary.textContent, /active column/);
+  assert.deepEqual(els.columnFilterValues.children, []);
 });
 
 test("anchored popovers retain alignment and clamp to a narrow viewport", () => {
