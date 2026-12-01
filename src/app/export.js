@@ -360,8 +360,13 @@ function getFilteredExportRowGroups() {
     .filter((group) => group.length);
 }
 
+function ensureExportDataset(loadToken) {
+  if (!isCurrentLoad(loadToken)) throw new Error("数据集已更换，导出已中止");
+}
+
 async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", options = {}) {
   if (!state.rows.length) return;
+  const loadToken = state.loadToken;
   const visibleColumns = getVisibleColumnIndexes();
   const header = visibleColumns.map((col) => escapeCsv(state.headers[col])).join(",");
   if (isLargeDataMode()) {
@@ -373,24 +378,29 @@ async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", op
       ? { writable: await createDirectoryFileWritable(options.directory, filename), cancelled: false }
       : await openTextFileWritable(filename);
     if (target.cancelled) return false;
-    if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
-      throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
-    }
     const parts = target.writable ? null : [header];
     try {
+      ensureExportDataset(loadToken);
+      if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
+        throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
+      }
       if (target.writable) await target.writable.write(`\ufeff${header}`);
       for (let start = 0; start < indexes.length; start += LARGE_EXPORT_BATCH_ROWS) {
+        ensureExportDataset(loadToken);
         const rows = await getLargeDataRows(indexes.slice(start, start + LARGE_EXPORT_BATCH_ROWS));
         for (const row of rows) {
+          ensureExportDataset(loadToken);
           const line = `\r\n${visibleColumns.map((col) => escapeCsv(row?.[col] ?? "")).join(",")}`;
           if (target.writable) await target.writable.write(line);
           else parts.push(line);
         }
+        ensureExportDataset(loadToken);
         setProgress(Math.min(0.98, (start + rows.length) / Math.max(1, indexes.length)), `导出 CSV · ${Math.min(start + rows.length, indexes.length).toLocaleString()} / ${indexes.length.toLocaleString()} 行`);
       }
+      ensureExportDataset(loadToken);
       if (target.writable) await target.writable.close();
       else await saveTextFile(filename, parts);
-      setProgress(1, "CSV 导出完成");
+      if (isCurrentLoad(loadToken)) setProgress(1, "CSV 导出完成");
       return true;
     } catch (error) {
       if (target.writable?.abort) await target.writable.abort().catch(() => {});
@@ -427,6 +437,7 @@ function getFilteredExportMatrix(rowIndexes = state.viewIndices) {
 
 async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", options = {}) {
   if (!state.rows.length) return;
+  const loadToken = state.loadToken;
   if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {
     throw new Error("大文件暂不支持 XLSX 导出；XLSX 必须在内存中构建完整工作簿，请改用流式 CSV 导出。");
   }
@@ -437,6 +448,7 @@ async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", o
     const indexes = Array.from(rowIndexes);
     for (let start = 0; start < indexes.length; start += 500) {
       const rows = await getLargeDataRows(indexes.slice(start, start + 500));
+      ensureExportDataset(loadToken);
       matrix.push(...rows.map((row) => visibleColumns.map((col) => row?.[col] || "")));
       setProgress(Math.min(0.94, (start + rows.length) / Math.max(1, indexes.length) * 0.94), "准备 XLSX 导出");
     }
@@ -445,11 +457,12 @@ async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", o
   }
   const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
   const buffer = await exportXlsxInWorker(matrix);
+  ensureExportDataset(loadToken);
   const filename = `${base}-filtered${suffix}.xlsx`;
   const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   if (options.directory) await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
   else await saveBinaryFile(filename, buffer, mime);
-  els.leftStatus.textContent = "已导出 XLSX 文件";
+  if (isCurrentLoad(loadToken)) els.leftStatus.textContent = "已导出 XLSX 文件";
 }
 
 function exportXlsxInWorker(matrix) {
@@ -472,6 +485,8 @@ function exportXlsxInWorker(matrix) {
 }
 
 async function exportFilteredTable() {
+  const loadToken = state.loadToken;
+  const format = els.exportFormatSelect.value;
   try {
     const rowGroups = getFilteredExportRowGroups();
     if (!rowGroups.length) {
@@ -481,6 +496,7 @@ async function exportFilteredTable() {
     }
     // 多份导出先让用户选一次目录，避免每份都弹一次系统保存对话框
     const picked = rowGroups.length > 1 ? await pickExportDirectory() : { directory: null, cancelled: false };
+    if (!isCurrentLoad(loadToken)) return;
     if (picked.cancelled) {
       els.leftStatus.textContent = "已取消导出";
       return;
@@ -488,21 +504,23 @@ async function exportFilteredTable() {
     const options = { directory: picked.directory };
     for (let partIndex = 0; partIndex < rowGroups.length; partIndex += 1) {
       const suffix = rowGroups.length > 1 ? `_part${partIndex + 1}` : "";
-      if (els.exportFormatSelect.value === "xlsx") {
+      if (format === "xlsx") {
         await exportFilteredXlsx(rowGroups[partIndex], suffix, options);
       } else {
         const exported = await exportFilteredCsv(rowGroups[partIndex], suffix, options);
         if (exported === false) return;
       }
+      if (!isCurrentLoad(loadToken)) return;
     }
     const exportedRows = rowGroups.reduce((total, group) => total + group.length, 0);
     const message = rowGroups.length > 1
       ? `已导出 ${rowGroups.length} 个拆分文件 · 共 ${exportedRows.toLocaleString()} 行`
-      : `已导出 ${exportedRows.toLocaleString()} 行 ${els.exportFormatSelect.value.toUpperCase()}`;
+      : `已导出 ${exportedRows.toLocaleString()} 行 ${format.toUpperCase()}`;
     els.leftStatus.textContent = message;
     closeExportPopover();
     showToast(message);
   } catch (error) {
+    if (!isCurrentLoad(loadToken)) return;
     els.leftStatus.textContent = `导出失败：${error.message}`;
     showToast(`导出失败：${error.message}`, { tone: "error" });
   }

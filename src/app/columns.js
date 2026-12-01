@@ -792,11 +792,12 @@ async function addDerivedColumn({ name, mode, sourceColumnIndex, constantValue }
   };
   if (isLargeDataMode()) {
     els.leftStatus.textContent = `正在生成列：${columnName}`;
-    await runLargeDataMutation("transform-columns", { operation: {
+    const applied = await runLargeDataMutation("transform-columns", { operation: {
       ...definition,
       columnIndex,
       headers: [...state.headers, columnName],
     } });
+    if (!applied) return;
   } else {
     state.rows.forEach((row, rowIndex) => {
       row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
@@ -823,11 +824,12 @@ async function addConcatenatedColumn({ name, items }) {
   const definition = { type: "add-concatenated", items };
   if (isLargeDataMode()) {
     els.leftStatus.textContent = `正在生成拼接列：${columnName}`;
-    await runLargeDataMutation("transform-columns", { operation: {
+    const applied = await runLargeDataMutation("transform-columns", { operation: {
       ...definition,
       columnIndex,
       headers: [...state.headers, columnName],
     } });
+    if (!applied) return;
   } else {
     state.rows.forEach((row, rowIndex) => {
       row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
@@ -867,11 +869,12 @@ async function deleteCustomColumn(columnIndex) {
   const removedName = state.headers[columnIndex] || `Column ${columnIndex + 1}`;
   if (isLargeDataMode()) {
     els.leftStatus.textContent = `正在删除列：${removedName}`;
-    await runLargeDataMutation("transform-columns", { operation: {
+    const applied = await runLargeDataMutation("transform-columns", { operation: {
       type: "delete-column",
       columnIndex,
       headers: state.headers.filter((_, index) => index !== columnIndex),
     } });
+    if (!applied) return;
   }
   state.headers.splice(columnIndex, 1);
   state.originalHeaders.splice(columnIndex, 1);

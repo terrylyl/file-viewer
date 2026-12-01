@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-nAnhha5hiI2gdhPEDXfwtAhctbGbxm/8R/PyoB5wIF8='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-fwn9AQlYkEcrVKDolD6L7fgGW3gJ04Ml/bVu5Jkiqc0='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12217,9 +12217,7 @@ self.onmessage = (event) => {
         state.largeLoadWatchdog = 0;
         if (state.loadingWorker) state.loadingWorker.terminate();
         state.loadingWorker = null;
-        if (state.largeDataWorker) state.largeDataWorker.terminate();
-        state.largeDataWorker = null;
-        state.largeData = null;
+        endLargeDataSession();
         els.cancelLoadButton.hidden = true;
         terminateQueryWorker();
         resetXlsxConversionOffer();
@@ -12467,11 +12465,12 @@ self.onmessage = (event) => {
 
       function prefetchLargePreviews(rowIndices) {
         if (!isLargeDataMode()) return;
+        const data = state.largeData;
         requestLargePreviews(rowIndices).then((rows) => {
-          if (!rows.length) return;
+          if (data !== state.largeData || !rows.length) return;
           renderRowsOnly();
         }).catch((error) => {
-          els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
+          if (data === state.largeData) els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
         });
       }
 
@@ -12495,12 +12494,13 @@ self.onmessage = (event) => {
 
       function prefetchLargeCell(rowIndex, columnIndex, options = {}) {
         if (!isLargeDataMode()) return;
+        const data = state.largeData;
         requestLargeCell(rowIndex, columnIndex).then((cell) => {
-          if (!cell) return;
+          if (data !== state.largeData || !cell) return;
           if (options.detail !== false) renderDetail();
           if (state.modalCell && options.modal !== false) renderModal();
         }).catch((error) => {
-          els.leftStatus.textContent = `读取完整单元格失败：${error.message}`;
+          if (data === state.largeData) els.leftStatus.textContent = `读取完整单元格失败：${error.message}`;
         });
       }
 
@@ -12521,13 +12521,14 @@ self.onmessage = (event) => {
 
       function prefetchLargeRows(rowIndices, options = {}) {
         if (!isLargeDataMode()) return;
+        const data = state.largeData;
         requestLargeRows(rowIndices, { cache: true }).then((rows) => {
-          if (!rows.length) return;
+          if (data !== state.largeData || !rows.length) return;
           renderGrid();
           if (options.detail !== false) renderDetail();
           if (state.modalCell && options.modal !== false) renderModal();
         }).catch((error) => {
-          els.leftStatus.textContent = `读取大文件数据失败：${error.message}`;
+          if (data === state.largeData) els.leftStatus.textContent = `读取大文件数据失败：${error.message}`;
         });
       }
 
@@ -12585,9 +12586,7 @@ self.onmessage = (event) => {
         };
         const handleLargeWorkerFailure = (message) => {
           if (worker !== state.largeDataWorker || !state.largeData) return;
-          const error = new Error(message);
-          for (const pending of data.pendingRequests.values()) pending.reject(error);
-          data.pendingRequests.clear();
+          rejectLargeDataRequests(data, new Error(message));
           els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
         };
         worker.onerror = (event) => {
@@ -12597,8 +12596,27 @@ self.onmessage = (event) => {
         worker.onmessageerror = () => handleLargeWorkerFailure("Worker 返回的数据无法读取");
       }
 
+      function rejectLargeDataRequests(data, error) {
+        for (const pending of data.pendingRequests.values()) pending.reject(error);
+        data.pendingRequests.clear();
+      }
+
+      function endLargeDataSession() {
+        const data = state.largeData;
+        state.largeDataWorker?.terminate();
+        state.largeDataWorker = null;
+        state.largeData = null;
+        if (data) rejectLargeDataRequests(data, new Error("数据集已更换"));
+      }
+
       async function runLargeDataMutation(kind, payload) {
-        if (isLargeDataMode()) await requestLargeData(kind, payload);
+        const data = state.largeData;
+        try {
+          await requestLargeData(kind, payload);
+        } catch (error) {
+          if (data === state.largeData) throw error;
+        }
+        return data === state.largeData;
       }
 
       function formatBytes(bytes) {
@@ -16327,10 +16345,12 @@ self.onmessage = (event) => {
       }
 
       async function copySelection() {
+        const loadToken = state.loadToken;
         try {
-          return await copyClipboardPayload(await getSelectionCopyPayload());
+          const payload = await getSelectionCopyPayload();
+          return isCurrentLoad(loadToken) && await copyClipboardPayload(payload);
         } catch (error) {
-          els.leftStatus.textContent = `复制失败：${error.message}`;
+          if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `复制失败：${error.message}`;
           return false;
         }
       }
@@ -16617,15 +16637,16 @@ self.onmessage = (event) => {
 
       async function copySelectedRow() {
         if (!state.selected) return;
+        const loadToken = state.loadToken;
         try {
           const visibleColumns = getVisibleColumnIndexes();
           const row = isLargeDataMode()
             ? (await getLargeDataRows([state.selected.rowIndex]))[0]
             : getDataRow(state.selected.rowIndex);
-          if (!row) return;
+          if (!row || !isCurrentLoad(loadToken)) return;
           await copyText(visibleColumns.map((col) => row[col] || "").join("\t"));
         } catch (error) {
-          els.leftStatus.textContent = `复制当前行失败：${error.message}`;
+          if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `复制当前行失败：${error.message}`;
         }
       }
 
@@ -17781,11 +17802,12 @@ self.onmessage = (event) => {
         };
         if (isLargeDataMode()) {
           els.leftStatus.textContent = `正在生成列：${columnName}`;
-          await runLargeDataMutation("transform-columns", { operation: {
+          const applied = await runLargeDataMutation("transform-columns", { operation: {
             ...definition,
             columnIndex,
             headers: [...state.headers, columnName],
           } });
+          if (!applied) return;
         } else {
           state.rows.forEach((row, rowIndex) => {
             row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
@@ -17812,11 +17834,12 @@ self.onmessage = (event) => {
         const definition = { type: "add-concatenated", items };
         if (isLargeDataMode()) {
           els.leftStatus.textContent = `正在生成拼接列：${columnName}`;
-          await runLargeDataMutation("transform-columns", { operation: {
+          const applied = await runLargeDataMutation("transform-columns", { operation: {
             ...definition,
             columnIndex,
             headers: [...state.headers, columnName],
           } });
+          if (!applied) return;
         } else {
           state.rows.forEach((row, rowIndex) => {
             row[columnIndex] = evaluateCustomColumn(definition, rowIndex, (index) => row[index]);
@@ -17856,11 +17879,12 @@ self.onmessage = (event) => {
         const removedName = state.headers[columnIndex] || `Column ${columnIndex + 1}`;
         if (isLargeDataMode()) {
           els.leftStatus.textContent = `正在删除列：${removedName}`;
-          await runLargeDataMutation("transform-columns", { operation: {
+          const applied = await runLargeDataMutation("transform-columns", { operation: {
             type: "delete-column",
             columnIndex,
             headers: state.headers.filter((_, index) => index !== columnIndex),
           } });
+          if (!applied) return;
         }
         state.headers.splice(columnIndex, 1);
         state.originalHeaders.splice(columnIndex, 1);
@@ -18830,8 +18854,13 @@ self.onmessage = (event) => {
           .filter((group) => group.length);
       }
 
+      function ensureExportDataset(loadToken) {
+        if (!isCurrentLoad(loadToken)) throw new Error("数据集已更换，导出已中止");
+      }
+
       async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", options = {}) {
         if (!state.rows.length) return;
+        const loadToken = state.loadToken;
         const visibleColumns = getVisibleColumnIndexes();
         const header = visibleColumns.map((col) => escapeCsv(state.headers[col])).join(",");
         if (isLargeDataMode()) {
@@ -18843,24 +18872,29 @@ self.onmessage = (event) => {
             ? { writable: await createDirectoryFileWritable(options.directory, filename), cancelled: false }
             : await openTextFileWritable(filename);
           if (target.cancelled) return false;
-          if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
-            throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
-          }
           const parts = target.writable ? null : [header];
           try {
+            ensureExportDataset(loadToken);
+            if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
+              throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
+            }
             if (target.writable) await target.writable.write(`\ufeff${header}`);
             for (let start = 0; start < indexes.length; start += LARGE_EXPORT_BATCH_ROWS) {
+              ensureExportDataset(loadToken);
               const rows = await getLargeDataRows(indexes.slice(start, start + LARGE_EXPORT_BATCH_ROWS));
               for (const row of rows) {
+                ensureExportDataset(loadToken);
                 const line = `\r\n${visibleColumns.map((col) => escapeCsv(row?.[col] ?? "")).join(",")}`;
                 if (target.writable) await target.writable.write(line);
                 else parts.push(line);
               }
+              ensureExportDataset(loadToken);
               setProgress(Math.min(0.98, (start + rows.length) / Math.max(1, indexes.length)), `导出 CSV · ${Math.min(start + rows.length, indexes.length).toLocaleString()} / ${indexes.length.toLocaleString()} 行`);
             }
+            ensureExportDataset(loadToken);
             if (target.writable) await target.writable.close();
             else await saveTextFile(filename, parts);
-            setProgress(1, "CSV 导出完成");
+            if (isCurrentLoad(loadToken)) setProgress(1, "CSV 导出完成");
             return true;
           } catch (error) {
             if (target.writable?.abort) await target.writable.abort().catch(() => {});
@@ -18897,6 +18931,7 @@ self.onmessage = (event) => {
 
       async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", options = {}) {
         if (!state.rows.length) return;
+        const loadToken = state.loadToken;
         if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {
           throw new Error("大文件暂不支持 XLSX 导出；XLSX 必须在内存中构建完整工作簿，请改用流式 CSV 导出。");
         }
@@ -18907,6 +18942,7 @@ self.onmessage = (event) => {
           const indexes = Array.from(rowIndexes);
           for (let start = 0; start < indexes.length; start += 500) {
             const rows = await getLargeDataRows(indexes.slice(start, start + 500));
+            ensureExportDataset(loadToken);
             matrix.push(...rows.map((row) => visibleColumns.map((col) => row?.[col] || "")));
             setProgress(Math.min(0.94, (start + rows.length) / Math.max(1, indexes.length) * 0.94), "准备 XLSX 导出");
           }
@@ -18915,11 +18951,12 @@ self.onmessage = (event) => {
         }
         const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
         const buffer = await exportXlsxInWorker(matrix);
+        ensureExportDataset(loadToken);
         const filename = `${base}-filtered${suffix}.xlsx`;
         const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         if (options.directory) await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
         else await saveBinaryFile(filename, buffer, mime);
-        els.leftStatus.textContent = "已导出 XLSX 文件";
+        if (isCurrentLoad(loadToken)) els.leftStatus.textContent = "已导出 XLSX 文件";
       }
 
       function exportXlsxInWorker(matrix) {
@@ -18942,6 +18979,8 @@ self.onmessage = (event) => {
       }
 
       async function exportFilteredTable() {
+        const loadToken = state.loadToken;
+        const format = els.exportFormatSelect.value;
         try {
           const rowGroups = getFilteredExportRowGroups();
           if (!rowGroups.length) {
@@ -18951,6 +18990,7 @@ self.onmessage = (event) => {
           }
           // 多份导出先让用户选一次目录，避免每份都弹一次系统保存对话框
           const picked = rowGroups.length > 1 ? await pickExportDirectory() : { directory: null, cancelled: false };
+          if (!isCurrentLoad(loadToken)) return;
           if (picked.cancelled) {
             els.leftStatus.textContent = "已取消导出";
             return;
@@ -18958,21 +18998,23 @@ self.onmessage = (event) => {
           const options = { directory: picked.directory };
           for (let partIndex = 0; partIndex < rowGroups.length; partIndex += 1) {
             const suffix = rowGroups.length > 1 ? `_part${partIndex + 1}` : "";
-            if (els.exportFormatSelect.value === "xlsx") {
+            if (format === "xlsx") {
               await exportFilteredXlsx(rowGroups[partIndex], suffix, options);
             } else {
               const exported = await exportFilteredCsv(rowGroups[partIndex], suffix, options);
               if (exported === false) return;
             }
+            if (!isCurrentLoad(loadToken)) return;
           }
           const exportedRows = rowGroups.reduce((total, group) => total + group.length, 0);
           const message = rowGroups.length > 1
             ? `已导出 ${rowGroups.length} 个拆分文件 · 共 ${exportedRows.toLocaleString()} 行`
-            : `已导出 ${exportedRows.toLocaleString()} 行 ${els.exportFormatSelect.value.toUpperCase()}`;
+            : `已导出 ${exportedRows.toLocaleString()} 行 ${format.toUpperCase()}`;
           els.leftStatus.textContent = message;
           closeExportPopover();
           showToast(message);
         } catch (error) {
+          if (!isCurrentLoad(loadToken)) return;
           els.leftStatus.textContent = `导出失败：${error.message}`;
           showToast(`导出失败：${error.message}`, { tone: "error" });
         }
@@ -19356,13 +19398,14 @@ self.onmessage = (event) => {
       });
       els.copyModalButton.addEventListener("click", async () => {
         if (!state.modalCell) return;
+        const loadToken = state.loadToken;
         try {
           const value = isLargeDataMode()
             ? (await requestLargeCell(state.modalCell.rowIndex, state.modalCell.columnIndex))?.value
             : getDataRow(state.modalCell.rowIndex)?.[state.modalCell.columnIndex];
-          await copyText(value ?? "");
+          if (isCurrentLoad(loadToken)) await copyText(value ?? "");
         } catch (error) {
-          els.leftStatus.textContent = `复制单元格失败：${error.message}`;
+          if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `复制单元格失败：${error.message}`;
         }
       });
       els.loadMoreModalButton.addEventListener("click", () => {

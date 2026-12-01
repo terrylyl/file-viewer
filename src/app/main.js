@@ -376,13 +376,14 @@ els.detailResizeHandle.addEventListener("keydown", (event) => {
 });
 els.copyModalButton.addEventListener("click", async () => {
   if (!state.modalCell) return;
+  const loadToken = state.loadToken;
   try {
     const value = isLargeDataMode()
       ? (await requestLargeCell(state.modalCell.rowIndex, state.modalCell.columnIndex))?.value
       : getDataRow(state.modalCell.rowIndex)?.[state.modalCell.columnIndex];
-    await copyText(value ?? "");
+    if (isCurrentLoad(loadToken)) await copyText(value ?? "");
   } catch (error) {
-    els.leftStatus.textContent = `复制单元格失败：${error.message}`;
+    if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `复制单元格失败：${error.message}`;
   }
 });
 els.loadMoreModalButton.addEventListener("click", () => {

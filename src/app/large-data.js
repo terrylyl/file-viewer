@@ -109,11 +109,12 @@ function requestLargePreviews(rowIndices) {
 
 function prefetchLargePreviews(rowIndices) {
   if (!isLargeDataMode()) return;
+  const data = state.largeData;
   requestLargePreviews(rowIndices).then((rows) => {
-    if (!rows.length) return;
+    if (data !== state.largeData || !rows.length) return;
     renderRowsOnly();
   }).catch((error) => {
-    els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
+    if (data === state.largeData) els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
   });
 }
 
@@ -137,12 +138,13 @@ function requestLargeCell(rowIndex, columnIndex) {
 
 function prefetchLargeCell(rowIndex, columnIndex, options = {}) {
   if (!isLargeDataMode()) return;
+  const data = state.largeData;
   requestLargeCell(rowIndex, columnIndex).then((cell) => {
-    if (!cell) return;
+    if (data !== state.largeData || !cell) return;
     if (options.detail !== false) renderDetail();
     if (state.modalCell && options.modal !== false) renderModal();
   }).catch((error) => {
-    els.leftStatus.textContent = `读取完整单元格失败：${error.message}`;
+    if (data === state.largeData) els.leftStatus.textContent = `读取完整单元格失败：${error.message}`;
   });
 }
 
@@ -163,13 +165,14 @@ function requestLargeRows(rowIndices, options = {}) {
 
 function prefetchLargeRows(rowIndices, options = {}) {
   if (!isLargeDataMode()) return;
+  const data = state.largeData;
   requestLargeRows(rowIndices, { cache: true }).then((rows) => {
-    if (!rows.length) return;
+    if (data !== state.largeData || !rows.length) return;
     renderGrid();
     if (options.detail !== false) renderDetail();
     if (state.modalCell && options.modal !== false) renderModal();
   }).catch((error) => {
-    els.leftStatus.textContent = `读取大文件数据失败：${error.message}`;
+    if (data === state.largeData) els.leftStatus.textContent = `读取大文件数据失败：${error.message}`;
   });
 }
 
@@ -227,9 +230,7 @@ function initializeLargeDataWorker(worker, result) {
   };
   const handleLargeWorkerFailure = (message) => {
     if (worker !== state.largeDataWorker || !state.largeData) return;
-    const error = new Error(message);
-    for (const pending of data.pendingRequests.values()) pending.reject(error);
-    data.pendingRequests.clear();
+    rejectLargeDataRequests(data, new Error(message));
     els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
   };
   worker.onerror = (event) => {
@@ -239,6 +240,25 @@ function initializeLargeDataWorker(worker, result) {
   worker.onmessageerror = () => handleLargeWorkerFailure("Worker 返回的数据无法读取");
 }
 
+function rejectLargeDataRequests(data, error) {
+  for (const pending of data.pendingRequests.values()) pending.reject(error);
+  data.pendingRequests.clear();
+}
+
+function endLargeDataSession() {
+  const data = state.largeData;
+  state.largeDataWorker?.terminate();
+  state.largeDataWorker = null;
+  state.largeData = null;
+  if (data) rejectLargeDataRequests(data, new Error("数据集已更换"));
+}
+
 async function runLargeDataMutation(kind, payload) {
-  if (isLargeDataMode()) await requestLargeData(kind, payload);
+  const data = state.largeData;
+  try {
+    await requestLargeData(kind, payload);
+  } catch (error) {
+    if (data === state.largeData) throw error;
+  }
+  return data === state.largeData;
 }

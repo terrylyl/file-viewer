@@ -29,6 +29,7 @@ function createImportApp() {
     document: { getElementById: () => ({ style: {}, querySelector: (tag) => tag === "strong" ? title : detail }) },
     window: { setInterval: () => 1, clearInterval() {} },
     terminateQueryWorker() {},
+    endLargeDataSession() {},
     resetXlsxConversionOffer() {},
     setProgress: (...args) => progress.push(args),
     confirmDatasetReplacement: () => true,

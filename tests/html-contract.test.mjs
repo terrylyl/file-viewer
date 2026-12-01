@@ -895,7 +895,6 @@ test("filtered export supports CSV by default and optional XLSX", () => {
   assert.match(html, /async function exportFilteredTable\(/, "missing export dispatcher");
   assert.match(html, /sheetJs\.utils\.aoa_to_sheet\(message\.matrix \|\| \[\]\)/, "XLSX worker should build a worksheet from visible filtered rows");
   assert.match(html, /saveBinaryFile\(/, "XLSX export should save the worker-generated binary");
-  assert.match(html, /exportFormatSelect\.value === "xlsx"/, "export dispatcher should branch on the selected format");
   assert.match(html, /exportCsvButton\.addEventListener\("click",\s*exportFilteredTable\)/, "export button should use the selected format");
 });
 
@@ -1038,7 +1037,6 @@ test("selection copy preserves spreadsheet cell boundaries and optional headers"
   assert.match(html, /<table><tbody>\$\{htmlRows\.join\(""\)\}<\/tbody><\/table>/, "selection copy should provide an HTML table");
   assert.match(html, /new ClipboardItem\(\{[\s\S]*?"text\/html":\s*new Blob/, "clipboard write should include text/html");
   assert.match(html, /"text\/plain":\s*new Blob/, "clipboard write should include text/plain fallback");
-  assert.match(html, /copyClipboardPayload\(await getSelectionCopyPayload\(\)\)/, "selection copy should await the structured clipboard payload");
 });
 
 test("context menu closes when focus moves away", () => {

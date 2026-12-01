@@ -389,9 +389,7 @@ function beginLoad() {
   state.largeLoadWatchdog = 0;
   if (state.loadingWorker) state.loadingWorker.terminate();
   state.loadingWorker = null;
-  if (state.largeDataWorker) state.largeDataWorker.terminate();
-  state.largeDataWorker = null;
-  state.largeData = null;
+  endLargeDataSession();
   els.cancelLoadButton.hidden = true;
   terminateQueryWorker();
   resetXlsxConversionOffer();

@@ -20,7 +20,10 @@ function createLargeDataApp() {
   const timers = new Map();
   let nextTimer = 0;
   const stub = (name) => (...args) => { calls.push([name, ...args]); };
-  const worker = { postMessage: (message) => posted.push(JSON.parse(JSON.stringify(message))) };
+  const worker = {
+    postMessage: (message) => posted.push(JSON.parse(JSON.stringify(message))),
+    terminate() { this.terminated = true; },
+  };
   const context = {
     PREVIEW_LIMIT: 500,
     LARGE_CELL_CACHE_MAX_BYTES: 1024 * 1024,
@@ -39,7 +42,7 @@ function createLargeDataApp() {
       setItem: (key, value) => storage.set(key, value),
       removeItem: (key) => storage.delete(key),
     },
-    els: { leftStatus: {}, columnFilterSummary: {}, recoveryDraftSummary: {}, recoveryDraftBackdrop: { classList: { contains: () => true } } },
+    els: { leftStatus: {}, cancelLoadButton: {}, columnFilterSummary: {}, recoveryDraftSummary: {}, recoveryDraftBackdrop: { classList: { contains: () => true } } },
     state: {
       headers: ["id", "note"],
       rows: { length: 3 },
@@ -69,7 +72,7 @@ function createLargeDataApp() {
   };
   vm.createContext(context);
   vm.runInContext([
-    extractFunctions("../src/app/state.js", ["isCurrentLoad"]),
+    extractFunctions("../src/app/state.js", ["beginLoad", "isCurrentLoad"]),
     ...["row-store", "large-data", "table", "editing", "recovery-draft", "clipboard", "filtering"].map((name) =>
       readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),
   ].join("\n\n"), context);
@@ -77,6 +80,7 @@ function createLargeDataApp() {
     "invalidateColumnValueCache", "invalidateColumnProfileCache", "refreshIssuesAfterCellEdits",
     "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "applyColumnProfileReply", "setProgress",
     "syncEditSummary", "renderColumnFilterValues", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
+    "resetXlsxConversionOffer",
   ]) context[name] = stub(name);
   context.getVisibleRowPosition = (rowIndex) => context.state.viewIndices.indexOf(rowIndex);
   context.initializeLargeDataWorker(worker, { rowCount: 3 });
@@ -111,6 +115,7 @@ test("a failed indexed cell read settles only its own request and permits a retr
 
   const settled = await outcomes;
   assert.deepEqual(settled.map(({ status }) => status), ["rejected", "fulfilled", "fulfilled", "fulfilled"]);
+  assert.equal(settled[3].value, true);
   assert.match(settled[0].reason.message, /cannot read cell/);
   assert.equal(context.els.leftStatus.textContent, undefined);
   assert.equal(state.largeData.pendingPreviewRows.size, 0);
@@ -144,6 +149,69 @@ test("ordinary custom columns materialize values and preserve copied Excel metad
   assert.notEqual(state.cellMeta.get("0:2"), state.cellMeta.get("0:1"));
   state.rows[0][1] = "edited";
   assert.equal(state.rows[0][2], "first");
+});
+
+test("starting another load terminates the indexed session and settles its outstanding requests", async () => {
+  const { context, state, worker } = createLargeDataApp();
+  const rows = context.requestLargeRows([0]);
+  const pending = Promise.allSettled([rows, context.runLargeDataMutation("patch-cells", { changes: [] })]);
+  const previousDataset = state.largeData;
+  context.beginLoad();
+  assert.equal(worker.terminated, true);
+  assert.equal(state.largeData, null);
+  const [read, mutation] = await pending;
+  assert.equal(read.status, "rejected");
+  assert.equal(mutation.value, false);
+  assert.equal(previousDataset.pendingRequests.size, 0);
+});
+
+test("a dataset switch aborts an unfinished streaming export", async () => {
+  const { context, state, posted } = createLargeDataApp();
+  state.file = { name: "old.csv", size: 1 };
+  vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
+  const events = [];
+  context.escapeCsv = String;
+  context.openTextFileWritable = async () => ({ cancelled: false, writable: {
+    async write(value) { events.push(["write", value]); },
+    async close() { events.push(["close"]); },
+    async abort() { events.push(["abort"]); },
+  } });
+  const exporting = context.exportFilteredCsv();
+  const failure = assert.rejects(exporting, /数据集已更换/);
+  await settleReads();
+  assert.equal(posted[0].kind, "get-rows");
+  context.beginLoad();
+  await failure;
+  assert.deepEqual(events.map(([event]) => event), ["write", "abort"]);
+});
+
+test("selection copy stops quietly if its original dataset is replaced", async () => {
+  const { context, posted, calls } = createLargeDataApp();
+  context.getSelectionEndpoints = () => null;
+  context.copyClipboardPayload = () => calls.push(["writeClipboard"]);
+  const copying = context.copySelection();
+  assert.equal(posted[0].kind, "get-cell");
+  context.beginLoad();
+  assert.equal(await copying, false);
+  assert.equal(context.els.leftStatus.textContent, undefined);
+  assert.ok(!calls.some(([name]) => name === "writeClipboard"));
+});
+
+test("all parts of an export use the format selected when it started", async () => {
+  const { context, calls } = createLargeDataApp();
+  vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
+  context.els.exportFormatSelect = { value: "xlsx" };
+  context.getFilteredExportRowGroups = () => [[0], [1]];
+  context.pickExportDirectory = async () => ({ directory: {}, cancelled: false });
+  context.exportFilteredXlsx = async (rows) => {
+    calls.push(["xlsx", ...rows]);
+    context.els.exportFormatSelect.value = "csv";
+  };
+  context.exportFilteredCsv = async () => calls.push(["csv"]);
+  context.closeExportPopover = () => {};
+  context.showToast = () => {};
+  await context.exportFilteredTable();
+  assert.deepEqual(calls.filter(([name]) => name === "xlsx" || name === "csv"), [["xlsx", 0], ["xlsx", 1]]);
 });
 
 test("restoring a draft in large-file mode reads the real original before writing an uncached row", async () => {

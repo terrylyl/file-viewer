@@ -57,10 +57,12 @@ async function getSelectionCopyPayload() {
 }
 
 async function copySelection() {
+  const loadToken = state.loadToken;
   try {
-    return await copyClipboardPayload(await getSelectionCopyPayload());
+    const payload = await getSelectionCopyPayload();
+    return isCurrentLoad(loadToken) && await copyClipboardPayload(payload);
   } catch (error) {
-    els.leftStatus.textContent = `复制失败：${error.message}`;
+    if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `复制失败：${error.message}`;
     return false;
   }
 }
@@ -347,15 +349,16 @@ async function copyText(text) {
 
 async function copySelectedRow() {
   if (!state.selected) return;
+  const loadToken = state.loadToken;
   try {
     const visibleColumns = getVisibleColumnIndexes();
     const row = isLargeDataMode()
       ? (await getLargeDataRows([state.selected.rowIndex]))[0]
       : getDataRow(state.selected.rowIndex);
-    if (!row) return;
+    if (!row || !isCurrentLoad(loadToken)) return;
     await copyText(visibleColumns.map((col) => row[col] || "").join("\t"));
   } catch (error) {
-    els.leftStatus.textContent = `复制当前行失败：${error.message}`;
+    if (isCurrentLoad(loadToken)) els.leftStatus.textContent = `复制当前行失败：${error.message}`;
   }
 }
 
