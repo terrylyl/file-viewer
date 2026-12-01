@@ -172,3 +172,19 @@ test("普通路径与大文件路径逐形态结果一致", async () => {
 
   assert.deepEqual(mismatches, [], `两条解析路径结果不一致：\n  ${mismatches.join("\n  ")}`);
 });
+
+test("两条 CSV 路径只采纳能恢复表头列数的公式合并", async () => {
+  const bytes = utf8([
+    "id,first,second,tail",
+    "1,plain,plain,ok",
+    "2,  =SUM(A2[1,2], B2),=IF(C2, D2, E2),fixed",
+    "3,=SUM(A3, B3,plain,unclosed",
+    "4,plain,plain,after",
+  ].join("\n"));
+
+  for (const result of [await runInMemoryPath(bytes), await runLargeFilePath(bytes, 13)]) {
+    assert.deepEqual(result.rows[1].slice(0, 4), ["2", "  =SUM(A2[1,2], B2)", "=IF(C2, D2, E2)", "fixed"]);
+    assert.deepEqual(result.rows[2].slice(0, 5), ["3", "=SUM(A3", " B3", "plain", "unclosed"]);
+    assert.deepEqual(result.rows[3].slice(0, 4), ["4", "plain", "plain", "after"]);
+  }
+});

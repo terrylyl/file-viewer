@@ -6,55 +6,13 @@ function getMaxRecordColumns(records, minimumColumns = 0) {
   return maxColumns;
 }
 
-function getFormulaNestingDepth(value) {
-  const text = String(value == null ? "" : value);
-  let depth = 0;
+function getFormulaNestingDepth(text, depth = 0) {
   for (let index = 0; index < text.length; index += 1) {
     const ch = text[index];
     if (ch === "(" || ch === "[" || ch === "{") depth += 1;
     if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
   }
   return depth;
-}
-
-function repairFormulaRecord(record, expectedColumns, delimiter) {
-  if (!expectedColumns || record.length <= expectedColumns) return record;
-  const repaired = [];
-  let changed = false;
-
-  for (let index = 0; index < record.length; index += 1) {
-    const remainingOutput = expectedColumns - repaired.length;
-    const remainingFields = record.length - index;
-    if (remainingFields === remainingOutput) {
-      repaired.push(...record.slice(index));
-      break;
-    }
-
-    const startIndex = index;
-    let value = record[index];
-    if (String(value == null ? "" : value).trimStart().startsWith("=")) {
-      let depth = getFormulaNestingDepth(value);
-      while (
-        depth > 0 &&
-        index + 1 < record.length &&
-        record.length - (index + 2) >= remainingOutput - 1
-      ) {
-        index += 1;
-        value += delimiter + record[index];
-        depth = getFormulaNestingDepth(value);
-      }
-      if (depth === 0 && index > startIndex) {
-        repaired.push(value);
-        changed = true;
-        continue;
-      }
-      index = startIndex;
-    }
-
-    repaired.push(record[index]);
-  }
-
-  return changed && repaired.length === expectedColumns ? repaired : record;
 }
 
 // 单条记录做宽容重读时最多回看这么多字符。跨行的 JSON、围栏都在这个量级以内，
@@ -95,6 +53,11 @@ function repairAnomalousRecords(text, delimiter, initialEntries, expectedColumns
   let resyncBudget = TOLERANT_REPAIR_MAX_RESYNC;
   let repairedAny = false;
   let suspectLast = Boolean(suspectLastRecord);
+  const formulaFields = {
+    initialDepth: (value) => value.trimStart().startsWith("=") ? getFormulaNestingDepth(value) : 0,
+    extendDepth: (depth, value) => getFormulaNestingDepth(value, getFormulaNestingDepth(delimiter, depth)),
+    joinFields: (fields, from, to) => fields.slice(from, to + 1).join(delimiter),
+  };
 
   const emit = (row, fromIndex) => {
     repaired.push(row);
@@ -115,7 +78,7 @@ function repairAnomalousRecords(text, delimiter, initialEntries, expectedColumns
     // 少列时再按 `\` + 分隔符拆回去。严格优先之后这种并列根本不会发生——严格
     // 解析在那个分隔符处照切不误——它剩下的唯一效果是把 `"C:\dir\,2024"` 这类
     // 本来就加了引号的完整字段拆开，那是错的，所以去掉了。）
-    const local = repairFormulaRecord(entry.row, expectedColumns, delimiter);
+    const local = repairSplitCsvFormulaFields(entry.row, expectedColumns, formulaFields);
     // suspect 的记录列数本来就"正好对得上"，局部修复对它无事可做，
     // 走这条捷径会直接把错误内容当成正确结果放行。
     if (local.length === expectedColumns && !suspect) {

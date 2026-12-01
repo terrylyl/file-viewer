@@ -709,6 +709,18 @@ test("large data worker script parses", () => {
   assert.doesNotThrow(() => new Function(match[1]));
 });
 
+test("CSV workers both embed the shared formula repair before their entry code", () => {
+  const shared = readFileSync(new URL("../src/shared/csv-formula-repair.js", import.meta.url), "utf8")
+    .replace(/\r\n/g, "\n").trimEnd();
+  for (const id of ["csv-worker-source", "large-data-worker-source"]) {
+    const worker = html.match(new RegExp(`<script id="${id}" type="text/plain">([\\s\\S]*?)</script>`))?.[1];
+    assert.ok(worker, `missing ${id}`);
+    const sharedStart = worker.indexOf(shared);
+    assert.ok(sharedStart >= 0 && sharedStart === worker.lastIndexOf(shared), `${id} should embed the shared code once`);
+    assert.ok(worker.indexOf("const local = repairSplitCsvFormulaFields(") > sharedStart, `${id} should use the shared code`);
+  }
+});
+
 test("query worker script parses", () => {
   const match = html.match(/<script id="query-worker-source" type="text\/plain">([\s\S]*?)<\/script>/);
   assert.ok(match, "index.html should embed query-worker-source");

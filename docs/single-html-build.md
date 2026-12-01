@@ -14,6 +14,7 @@ src/shared/custom-columns.js
 src/shared/filters.js
 src/shared/issues.js
 src/shared/csv-utils.js
+src/shared/csv-formula-repair.js
 src/shared/excel-utils.js
 src/shared/export-split.js
 src/app/state.js

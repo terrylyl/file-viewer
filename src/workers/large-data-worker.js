@@ -895,56 +895,19 @@ function createCsvByteIndexer(file, delimiterByte, reportProgress, headerIndex =
     return (descriptor.flags & CELL_FLAG_QUOTED) !== 0 && length === 2;
   };
 
-  // 未加引号的公式 `=IF(A1 > 0, B1, C1)` 会被逗号切开。普通路径的
-  // repairFormulaRecord 按括号配平合并回去，这里按同一套算法合并 descriptor：
-  // 相邻 descriptor 合并就是取 first.start→last.end 一段字节，分隔符天然含在里面。
-  const mergeDescriptors = (cells, from, to) => ({
-    start: cells[from].start,
-    end: cells[to].end,
-    flags: cells[from].flags,
-    leadsWithEquals: cells[from].leadsWithEquals,
-    bracketSurplus: 0,
-    bracketDeficit: 0,
-  });
-
-  const repairFormulaRecord = (cells) => {
-    if (!expectedColumns || cells.length <= expectedColumns) return cells;
-    const repaired = [];
-    let changed = false;
-
-    for (let index = 0; index < cells.length; index += 1) {
-      const remainingOutput = expectedColumns - repaired.length;
-      const remainingFields = cells.length - index;
-      if (remainingFields === remainingOutput) {
-        for (let rest = index; rest < cells.length; rest += 1) repaired.push(cells[rest]);
-        break;
-      }
-
-      const startIndex = index;
-      if (cells[index].leadsWithEquals) {
-        // 括号深度按夹逼累计：先减亏欠（不低于 0）再加盈余，等价于普通路径
-        // 对整段文本做的逐字符计数。
-        let depth = cells[index].bracketSurplus;
-        while (
-          depth > 0
-          && index + 1 < cells.length
-          && cells.length - (index + 2) >= remainingOutput - 1
-        ) {
-          index += 1;
-          depth = Math.max(0, depth - cells[index].bracketDeficit) + cells[index].bracketSurplus;
-        }
-        if (depth === 0 && index > startIndex) {
-          repaired.push(mergeDescriptors(cells, startIndex, index));
-          changed = true;
-          continue;
-        }
-        index = startIndex;
-      }
-
-      repaired.push(cells[index]);
-    }
-
-    return changed && repaired.length === expectedColumns ? repaired : cells;
+  const formulaFields = {
+    initialDepth: (cell) => cell.leadsWithEquals ? cell.bracketSurplus : 0,
+    // 到达当前字段的最低点时深度可能归零，再累加后续的括号盈余。
+    extendDepth: (depth, cell) => Math.max(0, depth - cell.bracketDeficit) + cell.bracketSurplus,
+    // 相邻字段合并用连续字节区间，区间内已含分隔符。
+    joinFields: (cells, from, to) => ({
+      start: cells[from].start,
+      end: cells[to].end,
+      flags: cells[from].flags,
+      leadsWithEquals: cells[from].leadsWithEquals,
+      bracketSurplus: 0,
+      bracketDeficit: 0,
+    }),
   };
 
   const sameDescriptors = (left, right) => (
@@ -1014,7 +977,7 @@ function createCsvByteIndexer(file, delimiterByte, reportProgress, headerIndex =
   // 出来的，列数可能"正好对得上"却整条都是错的，所以要无条件当成异常处理。
   const repairRecord = async (record, suspect) => {
     // 先试记录内的修复：公式被分隔符切开，不涉及跨行。口径与普通路径一致。
-    const local = repairFormulaRecord(record.cells);
+    const local = repairSplitCsvFormulaFields(record.cells, expectedColumns, formulaFields);
     // suspect 的记录列数本来就"正好对得上"，局部修复对它无事可做，
     // 走这条捷径会直接把错误内容当成正确结果放行。
     if (local.length === expectedColumns && !suspect) {

@@ -7,13 +7,19 @@ const outputPath = "index.html";
 const sheetJsPath = "vendor/xlsx.full.min.js";
 
 const scriptSources = {
-  CSV_WORKER: ["src/shared/issues.js", "src/shared/csv-utils.js", "src/workers/csv-worker.js"],
+  CSV_WORKER: [
+    "src/shared/issues.js",
+    "src/shared/csv-utils.js",
+    "src/shared/csv-formula-repair.js",
+    "src/workers/csv-worker.js",
+  ],
   QUERY_WORKER: ["src/shared/column-profile.js", "src/shared/filters.js", "src/workers/query-worker.js"],
   LARGE_DATA_WORKER: [
     "src/shared/column-profile.js",
     "src/shared/filters.js",
     "src/shared/issues.js",
     "src/shared/csv-utils.js",
+    "src/shared/csv-formula-repair.js",
     "src/shared/custom-columns.js",
     "src/shared/cell-preview.js",
     "src/workers/large-data-worker.js",
