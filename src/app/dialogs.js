@@ -20,6 +20,24 @@ function trapManagedDialogFocus(event) {
   }
 }
 
+function placeAnchoredPopover(popover, anchorRect, { fallbackWidth, fallbackHeight, alignEnd = false, allowAbove = false }) {
+  const width = popover.offsetWidth || fallbackWidth;
+  const height = popover.offsetHeight || fallbackHeight;
+  const margin = 8;
+  const gap = 6;
+  const desiredLeft = alignEnd ? anchorRect.right - width : anchorRect.left;
+  const below = anchorRect.bottom + gap;
+  const above = anchorRect.top - height - gap;
+  const bottomLimit = window.innerHeight - height - margin;
+  const left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - width - margin));
+  const top = allowAbove && below > bottomLimit && above >= margin
+    ? above
+    : Math.max(margin, Math.min(below, bottomLimit));
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
+  setPopoverTransformOrigin(popover, anchorRect);
+}
+
 function setPopoverTransformOrigin(popover, anchorRect) {
   if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
   const rect = popover.getBoundingClientRect();

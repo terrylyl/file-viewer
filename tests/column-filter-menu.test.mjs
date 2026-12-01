@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const sources = ["shared/filters", "app/filtering", "app/column-filter-menu"]
+const sources = ["shared/filters", "app/dialogs", "app/filtering", "app/column-filter-menu"]
   .map((name) => readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8"));
 
 function node() {
@@ -52,14 +52,13 @@ function createMenu() {
     state,
     els,
     COLUMN_UNIQUE_WORKER_THRESHOLD: 10000,
-    window: { innerWidth: 1000, innerHeight: 800 },
+    window: { innerWidth: 1000, innerHeight: 800, matchMedia: () => ({ matches: true }) },
     document: { createElement: node },
     isCustomColumn: () => false,
     isLargeDataMode: () => false,
     canRunLargeExpensiveOperation: () => true,
     closeAddColumnPopover() {},
     closeConcatenateColumnPopover() {},
-    setPopoverTransformOrigin() {},
     recomputeView() {},
   });
   vm.runInContext(sources.join("\n\n"), context);
@@ -109,4 +108,16 @@ test("the menu retains an empty condition draft and routes scan errors to the ac
   assert.doesNotMatch(els.columnFilterSummary.textContent, /wrong column/);
   menu.onValuesReply(0, "active column");
   assert.match(els.columnFilterSummary.textContent, /active column/);
+});
+
+test("anchored popovers retain alignment and clamp to a narrow viewport", () => {
+  const { context } = createMenu();
+  const popover = node();
+  const opts = { fallbackWidth: 250, fallbackHeight: 220 };
+  context.window.innerWidth = 380;
+  context.window.innerHeight = 300;
+  context.placeAnchoredPopover(popover, { left: 230, right: 367, top: 240, bottom: 270 }, opts);
+  assert.deepEqual(popover.style, { left: "122px", top: "72px" });
+  context.placeAnchoredPopover(popover, { left: 80, right: 300, top: 20, bottom: 50 }, { ...opts, alignEnd: true });
+  assert.deepEqual(popover.style, { left: "50px", top: "56px" });
 });

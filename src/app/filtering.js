@@ -533,12 +533,7 @@ function openRowFilterPopover(anchor = els.rowFilterButton) {
   syncRowFilterControls();
   els.rowFilterPopover.classList.add("open");
   els.rowFilterButton.setAttribute("aria-expanded", "true");
-  const rect = anchor.getBoundingClientRect();
-  const width = els.rowFilterPopover.offsetWidth || 360;
-  const height = els.rowFilterPopover.offsetHeight || 330;
-  els.rowFilterPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-  els.rowFilterPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
-  setPopoverTransformOrigin(els.rowFilterPopover, rect);
+  placeAnchoredPopover(els.rowFilterPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 330 });
   els.rowFilterModeSelect.focus();
 }
 

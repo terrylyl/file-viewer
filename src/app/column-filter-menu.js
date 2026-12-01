@@ -11,20 +11,6 @@ const columnFilterMenu = (() => {
     searchQuery = "";
   }
 
-  function positionColumnFilterPopover(anchorRect) {
-    const popoverWidth = els.columnFilterPopover.offsetWidth || 360;
-    const popoverHeight = els.columnFilterPopover.offsetHeight || 420;
-    const margin = 8;
-    const belowTop = anchorRect.bottom + 6;
-    const aboveTop = anchorRect.top - popoverHeight - 6;
-    const left = Math.max(margin, Math.min(anchorRect.left, window.innerWidth - popoverWidth - margin));
-    const top = belowTop + popoverHeight <= window.innerHeight - margin || aboveTop < margin
-      ? Math.max(margin, Math.min(belowTop, window.innerHeight - popoverHeight - margin))
-      : aboveTop;
-    els.columnFilterPopover.style.left = `${left}px`;
-    els.columnFilterPopover.style.top = `${top}px`;
-  }
-
   function open(anchor, columnIndex) {
     activeColumnIndex = columnIndex;
     searchQuery = "";
@@ -41,8 +27,7 @@ const columnFilterMenu = (() => {
     els.columnFilterBackdrop.classList.add("open");
     anchor.setAttribute("aria-expanded", "true");
     renderValues();
-    positionColumnFilterPopover(rect);
-    setPopoverTransformOrigin(els.columnFilterPopover, rect);
+    placeAnchoredPopover(els.columnFilterPopover, rect, { fallbackWidth: 360, fallbackHeight: 420, allowAbove: true });
     els.columnFilterSearchInput.focus();
   }
 

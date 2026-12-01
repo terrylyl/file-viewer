@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-7S42aAP7dr4GWcJk0njSRxbIc0cBQHTx35rAMYNsj8k='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-cIcd0unS4Qu9IBERLP12acqV/n/yWJvJ8WdWK/6uX4k='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -13271,6 +13271,24 @@ self.onmessage = (event) => {
         }
       }
 
+      function placeAnchoredPopover(popover, anchorRect, { fallbackWidth, fallbackHeight, alignEnd = false, allowAbove = false }) {
+        const width = popover.offsetWidth || fallbackWidth;
+        const height = popover.offsetHeight || fallbackHeight;
+        const margin = 8;
+        const gap = 6;
+        const desiredLeft = alignEnd ? anchorRect.right - width : anchorRect.left;
+        const below = anchorRect.bottom + gap;
+        const above = anchorRect.top - height - gap;
+        const bottomLimit = window.innerHeight - height - margin;
+        const left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - width - margin));
+        const top = allowAbove && below > bottomLimit && above >= margin
+          ? above
+          : Math.max(margin, Math.min(below, bottomLimit));
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+        setPopoverTransformOrigin(popover, anchorRect);
+      }
+
       function setPopoverTransformOrigin(popover, anchorRect) {
         if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
         const rect = popover.getBoundingClientRect();
@@ -13876,12 +13894,7 @@ self.onmessage = (event) => {
         syncRowFilterControls();
         els.rowFilterPopover.classList.add("open");
         els.rowFilterButton.setAttribute("aria-expanded", "true");
-        const rect = anchor.getBoundingClientRect();
-        const width = els.rowFilterPopover.offsetWidth || 360;
-        const height = els.rowFilterPopover.offsetHeight || 330;
-        els.rowFilterPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-        els.rowFilterPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
-        setPopoverTransformOrigin(els.rowFilterPopover, rect);
+        placeAnchoredPopover(els.rowFilterPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 330 });
         els.rowFilterModeSelect.focus();
       }
 
@@ -17033,20 +17046,6 @@ self.onmessage = (event) => {
           searchQuery = "";
         }
 
-        function positionColumnFilterPopover(anchorRect) {
-          const popoverWidth = els.columnFilterPopover.offsetWidth || 360;
-          const popoverHeight = els.columnFilterPopover.offsetHeight || 420;
-          const margin = 8;
-          const belowTop = anchorRect.bottom + 6;
-          const aboveTop = anchorRect.top - popoverHeight - 6;
-          const left = Math.max(margin, Math.min(anchorRect.left, window.innerWidth - popoverWidth - margin));
-          const top = belowTop + popoverHeight <= window.innerHeight - margin || aboveTop < margin
-            ? Math.max(margin, Math.min(belowTop, window.innerHeight - popoverHeight - margin))
-            : aboveTop;
-          els.columnFilterPopover.style.left = `${left}px`;
-          els.columnFilterPopover.style.top = `${top}px`;
-        }
-
         function open(anchor, columnIndex) {
           activeColumnIndex = columnIndex;
           searchQuery = "";
@@ -17063,8 +17062,7 @@ self.onmessage = (event) => {
           els.columnFilterBackdrop.classList.add("open");
           anchor.setAttribute("aria-expanded", "true");
           renderValues();
-          positionColumnFilterPopover(rect);
-          setPopoverTransformOrigin(els.columnFilterPopover, rect);
+          placeAnchoredPopover(els.columnFilterPopover, rect, { fallbackWidth: 360, fallbackHeight: 420, allowAbove: true });
           els.columnFilterSearchInput.focus();
         }
 
@@ -18912,12 +18910,7 @@ self.onmessage = (event) => {
         updateExportPanel();
         els.exportPopover.classList.add("open");
         els.exportMenuButton.setAttribute("aria-expanded", "true");
-        const rect = anchor.getBoundingClientRect();
-        const width = els.exportPopover.offsetWidth || 360;
-        const height = els.exportPopover.offsetHeight || 260;
-        els.exportPopover.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
-        els.exportPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
-        setPopoverTransformOrigin(els.exportPopover, rect);
+        placeAnchoredPopover(els.exportPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 260, alignEnd: true });
         els.exportFormatSelect.focus();
       }
 

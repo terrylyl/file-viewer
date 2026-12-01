@@ -341,12 +341,7 @@ function openExportPopover(anchor = els.exportMenuButton) {
   updateExportPanel();
   els.exportPopover.classList.add("open");
   els.exportMenuButton.setAttribute("aria-expanded", "true");
-  const rect = anchor.getBoundingClientRect();
-  const width = els.exportPopover.offsetWidth || 360;
-  const height = els.exportPopover.offsetHeight || 260;
-  els.exportPopover.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
-  els.exportPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
-  setPopoverTransformOrigin(els.exportPopover, rect);
+  placeAnchoredPopover(els.exportPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 260, alignEnd: true });
   els.exportFormatSelect.focus();
 }
 
