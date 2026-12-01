@@ -2212,47 +2212,24 @@ async function getDuplicateValues(columnIndex, token = null) {
   return values;
 }
 
-function canRunIndexOnlyQuery(request) {
-  return !request.query && !(request.filters || []).length && !(request.duplicateColumns || []).length && !(request.sort?.column >= 0 && request.sort?.direction !== "none");
-}
-
-function buildIndexOnlyQueryResult(request) {
-  const hiddenRows = new Set(request.hiddenRows || []);
-  const view = [];
-  for (let index = 0; index < rowCount; index += 1) if (!hiddenRows.has(index)) view.push(index);
-  const windowed = applyRowWindow(view, request.rowWindow);
-  return { viewIndices: Uint32Array.from(windowed), matchedRows: new Uint32Array() };
-}
-
 async function runQuery(request, token) {
-  if (canRunIndexOnlyQuery(request)) return buildIndexOnlyQueryResult(request);
-  const needle = request.query ? normalizeForSearch(String(request.query), request.caseSensitive) : "";
-  const hiddenRows = new Set(request.hiddenRows || []);
-  const filters = (request.filters || []).map((filter) => ({ ...filter, valueSet: new Set(filter.values || []) }));
-  const duplicateFilters = [];
-  for (const columnIndex of new Set(request.duplicateColumns || [])) {
+  const query = createViewQuery(request, fingerprintValue);
+  for (const columnIndex of query.duplicateColumns) {
     const values = await getDuplicateValues(Number(columnIndex), token);
     if (!values) return null;
-    duplicateFilters.push({ columnIndex: Number(columnIndex), values });
+    query.duplicateValues.set(Number(columnIndex), values);
   }
-  const view = [];
-  const matches = [];
-  const sortValues = request.sort?.column >= 0 && request.sort?.direction !== "none" ? new Map() : null;
-  const completed = await forEachIndexedRow((row, index) => {
-    if (hiddenRows.has(index) || !rowPassesColumnFilters(row, filters)) return;
-    if (duplicateFilters.some((filter) => !filter.values.has(fingerprintValue(row[filter.columnIndex] ?? "")))) return;
-    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
-    if (hit) matches.push(index);
-    if (!needle || !request.matchedOnly || hit) view.push(index);
-    if (sortValues) sortValues.set(index, row[request.sort.column] ?? "");
-  }, token);
-  if (!completed || token !== latestTokens.query) return null;
-  if (sortValues) {
-    const direction = request.sort.direction === "asc" ? 1 : -1;
-    view.sort((a, b) => compareCells(sortValues.get(a), sortValues.get(b)) * direction);
+  const sortValues = query.sortColumn >= 0 ? new Map() : null;
+  if (query.needsRows) {
+    const completed = await forEachIndexedRow((row, index) => {
+      if (query.addRow(index, row) && sortValues) sortValues.set(index, row[query.sortColumn]);
+    }, token);
+    if (!completed || token !== latestTokens.query) return null;
+  } else {
+    for (let index = 0; index < rowCount; index += 1) query.addRow(index);
   }
-  const windowed = applyRowWindow(view, request.rowWindow);
-  return { viewIndices: Uint32Array.from(windowed), matchedRows: Uint32Array.from(matches) };
+  const { viewIndices, matchedRows } = query.finish((index) => sortValues.get(index));
+  return { viewIndices: Uint32Array.from(viewIndices), matchedRows: Uint32Array.from(matchedRows) };
 }
 
 async function patchCells(changes) {

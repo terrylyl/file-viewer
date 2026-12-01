@@ -104,6 +104,44 @@ test("large data worker indexes the original File without OPFS and reads rows on
   assert.equal(messages.filter((message) => message.type === "previews").at(-1)?.rows[0].row[1], "Bobby");
 });
 
+test("indexed and in-memory queries agree on filtering, matching, sorting and window order", async () => {
+  const { context, messages } = loadLargeWorker();
+  const rows = [
+    ["2", "same", "TARGET"], ["10", "same", "target"], ["3", "same", "other"],
+    ["4", "same", "target"], ["1", "unique", "target"], ["5", "same", "blocked"],
+  ];
+  const file = createChunkedFile(["rank,group,note", ...rows.map((row) => row.join(","))].join("\n"), [7, 5, 11]);
+  await context.self.onmessage({ data: { kind: "load-large-file", file, fileKind: "CSV", encoding: "auto" } });
+  const runInMemory = vm.runInContext("runViewQuery", context);
+  const request = {
+    query: "target",
+    selectedColumn: 2,
+    filters: [{ columnIndex: 2, mode: "exclude", values: ["blocked"] }],
+    duplicateColumns: [1, 1],
+    hiddenRows: [3],
+    sort: { column: 0, direction: "desc" },
+    rowWindow: { mode: "range", start: 2, end: 3 },
+  };
+  for (const [offset, matchedOnly] of [false, true].entries()) {
+    const effectiveRequest = { ...request, matchedOnly };
+    await context.self.onmessage({ data: { kind: "query", token: offset + 1, request: effectiveRequest } });
+    const indexed = messages.filter((message) => message.type === "query-complete").at(-1).result;
+    const inMemory = runInMemory(effectiveRequest, rows.length, (index) => rows[index], () => new Set(["same"]));
+    assert.deepEqual([...indexed.viewIndices], [...inMemory.viewIndices]);
+    assert.deepEqual([...indexed.matchedRows], [0, 1]);
+    assert.deepEqual([...indexed.viewIndices], matchedOnly ? [0] : [2, 0]);
+  }
+
+  const readCount = file.sliceRanges.length;
+  await context.self.onmessage({ data: {
+    kind: "query", token: 3, request: { hiddenRows: [0, 4], rowWindow: { mode: "first", count: 2 } },
+  } });
+  const indexed = messages.filter((message) => message.type === "query-complete").at(-1).result;
+  assert.deepEqual([...indexed.viewIndices], [1, 2]);
+  assert.deepEqual([...indexed.matchedRows], []);
+  assert.equal(file.sliceRanges.length, readCount);
+});
+
 test("large data worker uses the tolerant CSV parser across stream chunk boundaries", async () => {
   const { context, messages } = loadLargeWorker();
   const text = [

@@ -208,35 +208,52 @@ function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
   return duplicates;
 }
 
-// 主线程回退和 query Worker 共用同一份视图计算，两边只是取行方式不同。
-function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
+function createViewQuery(request, duplicateKey = (value) => String(value ?? "")) {
   const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
   const hiddenRows = new Set(request.hiddenRows || []);
   const filters = (request.filters || []).map((filter) => ({
     ...filter,
     valueSet: new Set(filter.values || []),
   }));
-  const duplicateFilters = [...new Set(request.duplicateColumns || [])]
-    .map((columnIndex) => ({ columnIndex, values: getDuplicateValues(columnIndex) }));
+  const duplicateColumns = new Set(request.duplicateColumns || []);
+  const duplicateValues = new Map();
+  const sortColumn = request.sort?.column >= 0 && request.sort.direction !== "none" ? request.sort.column : -1;
+  const needsRows = Boolean(needle || filters.length || duplicateColumns.size || sortColumn >= 0);
   const viewIndices = [];
   const matchedRows = [];
 
+  function addRow(index, row) {
+    if (hiddenRows.has(index)) return false;
+    if (needsRows) {
+      if (!rowPassesColumnFilters(row, filters)) return false;
+      for (const [columnIndex, values] of duplicateValues) {
+        if (!values.has(duplicateKey(row[columnIndex]))) return false;
+      }
+      const hit = needle ? rowMatchesSearch(row, request, needle) : false;
+      if (hit) matchedRows.push(index);
+      if (needle && request.matchedOnly && !hit) return false;
+    }
+    viewIndices.push(index);
+    return true;
+  }
+
+  function finish(getSortValue) {
+    if (sortColumn >= 0) {
+      const direction = request.sort.direction === "asc" ? 1 : -1;
+      viewIndices.sort((a, b) => compareCells(getSortValue(a), getSortValue(b)) * direction);
+    }
+    return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+  }
+
+  return { duplicateColumns, duplicateValues, sortColumn, needsRows, addRow, finish };
+}
+
+function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
+  const query = createViewQuery(request);
+  for (const columnIndex of query.duplicateColumns) query.duplicateValues.set(columnIndex, getDuplicateValues(columnIndex));
   for (let index = 0; index < rowCount; index += 1) {
-    if (hiddenRows.has(index)) continue;
     const row = getRow(index);
-    if (!row) continue;
-    if (!rowPassesColumnFilters(row, filters)) continue;
-    if (duplicateFilters.some((filter) => !filter.values.has(row[filter.columnIndex] == null ? "" : String(row[filter.columnIndex])))) continue;
-    const hit = needle ? rowMatchesSearch(row, request, needle) : false;
-    if (hit) matchedRows.push(index);
-    if (!needle || !request.matchedOnly || hit) viewIndices.push(index);
+    if (row) query.addRow(index, row);
   }
-
-  if (request.sort && request.sort.column >= 0 && request.sort.direction !== "none") {
-    const column = request.sort.column;
-    const direction = request.sort.direction === "asc" ? 1 : -1;
-    viewIndices.sort((a, b) => compareCells(getRow(a)?.[column], getRow(b)?.[column]) * direction);
-  }
-
-  return { viewIndices: applyRowWindow(viewIndices, request.rowWindow), matchedRows };
+  return query.finish((index) => getRow(index)?.[query.sortColumn]);
 }
