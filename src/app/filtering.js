@@ -533,7 +533,7 @@ function openRowFilterPopover(anchor = els.rowFilterButton) {
   syncRowFilterControls();
   els.rowFilterPopover.classList.add("open");
   els.rowFilterButton.setAttribute("aria-expanded", "true");
-  placeAnchoredPopover(els.rowFilterPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 330 });
+  placeAnchoredPopover(els.rowFilterPopover, anchor.getBoundingClientRect());
   els.rowFilterModeSelect.focus();
 }
 

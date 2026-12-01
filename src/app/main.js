@@ -423,15 +423,13 @@ els.shortcutHelpBackdrop.addEventListener("click", (event) => {
 
 els.columnsButton.addEventListener("click", (event) => {
   const rect = event.currentTarget.getBoundingClientRect();
-  els.columnsPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 310))}px`;
-  els.columnsPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 430))}px`;
   closeClipboardImportPopover();
   closeAddColumnPopover();
   closeConcatenateColumnPopover();
   closeRowFilterPopover();
-  els.columnsPopover.classList.toggle("open");
-  els.columnsButton.setAttribute("aria-expanded", String(els.columnsPopover.classList.contains("open")));
-  if (els.columnsPopover.classList.contains("open")) setPopoverTransformOrigin(els.columnsPopover, rect);
+  const opened = els.columnsPopover.classList.toggle("open");
+  els.columnsButton.setAttribute("aria-expanded", String(opened));
+  if (opened) placeAnchoredPopover(els.columnsPopover, rect);
 });
 els.addColumnButton.addEventListener("click", (event) => openAddColumnPopover(event.currentTarget));
 els.concatenateColumnButton.addEventListener("click", (event) => openConcatenateColumnPopover(event.currentTarget));

@@ -172,8 +172,6 @@ function openClipboardImportPopover(anchor) {
   }
   els.clipboardFirstRowHeaderInput.checked = true;
   const rect = anchor.getBoundingClientRect();
-  els.clipboardImportPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`;
-  els.clipboardImportPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 220))}px`;
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeAddColumnPopover();
@@ -182,7 +180,7 @@ function openClipboardImportPopover(anchor) {
   closeContextMenu();
   els.clipboardImportPopover.classList.add("open");
   els.clipboardImportButton.setAttribute("aria-expanded", "true");
-  setPopoverTransformOrigin(els.clipboardImportPopover, rect);
+  placeAnchoredPopover(els.clipboardImportPopover, rect);
   els.confirmClipboardImportButton.focus();
 }
 

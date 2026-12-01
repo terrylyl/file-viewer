@@ -272,8 +272,6 @@ function openAddColumnPopover(anchor) {
   els.constantColumnValueInput.value = "";
   syncNewColumnMode();
   const rect = anchor.getBoundingClientRect();
-  els.addColumnPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`;
-  els.addColumnPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 260))}px`;
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeClipboardImportPopover();
@@ -282,7 +280,7 @@ function openAddColumnPopover(anchor) {
   closeContextMenu();
   els.addColumnPopover.classList.add("open");
   els.addColumnButton.setAttribute("aria-expanded", "true");
-  setPopoverTransformOrigin(els.addColumnPopover, rect);
+  placeAnchoredPopover(els.addColumnPopover, rect);
   els.newColumnNameInput.focus();
   els.newColumnNameInput.select();
 }
@@ -476,8 +474,6 @@ function openConcatenateColumnPopover(anchor) {
   renderConcatenateSchemeOptions();
   renderConcatenateRows();
   const rect = anchor.getBoundingClientRect();
-  els.concatenateColumnPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 780))}px`;
-  els.concatenateColumnPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 460))}px`;
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeClipboardImportPopover();
@@ -486,7 +482,7 @@ function openConcatenateColumnPopover(anchor) {
   closeContextMenu();
   els.concatenateColumnPopover.classList.add("open");
   els.concatenateColumnButton.setAttribute("aria-expanded", "true");
-  setPopoverTransformOrigin(els.concatenateColumnPopover, rect);
+  placeAnchoredPopover(els.concatenateColumnPopover, rect);
   els.concatenateColumnNameInput.focus();
   els.concatenateColumnNameInput.select();
 }

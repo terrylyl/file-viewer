@@ -113,11 +113,12 @@ test("the menu retains an empty condition draft and routes scan errors to the ac
 test("anchored popovers retain alignment and clamp to a narrow viewport", () => {
   const { context } = createMenu();
   const popover = node();
-  const opts = { fallbackWidth: 250, fallbackHeight: 220 };
+  popover.offsetWidth = 250;
+  popover.offsetHeight = 220;
   context.window.innerWidth = 380;
   context.window.innerHeight = 300;
-  context.placeAnchoredPopover(popover, { left: 230, right: 367, top: 240, bottom: 270 }, opts);
+  context.placeAnchoredPopover(popover, { left: 230, right: 367, top: 240, bottom: 270 });
   assert.deepEqual(popover.style, { left: "122px", top: "72px" });
-  context.placeAnchoredPopover(popover, { left: 80, right: 300, top: 20, bottom: 50 }, { ...opts, alignEnd: true });
+  context.placeAnchoredPopover(popover, { left: 80, right: 300, top: 20, bottom: 50 }, { alignEnd: true });
   assert.deepEqual(popover.style, { left: "50px", top: "56px" });
 });

@@ -20,9 +20,9 @@ function trapManagedDialogFocus(event) {
   }
 }
 
-function placeAnchoredPopover(popover, anchorRect, { fallbackWidth, fallbackHeight, alignEnd = false, allowAbove = false }) {
-  const width = popover.offsetWidth || fallbackWidth;
-  const height = popover.offsetHeight || fallbackHeight;
+function placeAnchoredPopover(popover, anchorRect, { alignEnd = false, allowAbove = false } = {}) {
+  const width = popover.offsetWidth;
+  const height = popover.offsetHeight;
   const margin = 8;
   const gap = 6;
   const desiredLeft = alignEnd ? anchorRect.right - width : anchorRect.left;

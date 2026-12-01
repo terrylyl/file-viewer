@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-TgpRwwan0szW0AqbRzusMYjGqbiUH17O+8Gml6gbliA='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-7tpVNtD2NgVY0cDowv5aNF/dcqy6DEn3dZuz1YVv3Hk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -1611,6 +1611,7 @@
 
       .popover {
         width: 300px;
+        max-width: calc(100vw - 16px);
         max-height: min(520px, 70vh);
         padding: 10px;
         display: none;
@@ -13270,9 +13271,9 @@ self.onmessage = (event) => {
         }
       }
 
-      function placeAnchoredPopover(popover, anchorRect, { fallbackWidth, fallbackHeight, alignEnd = false, allowAbove = false }) {
-        const width = popover.offsetWidth || fallbackWidth;
-        const height = popover.offsetHeight || fallbackHeight;
+      function placeAnchoredPopover(popover, anchorRect, { alignEnd = false, allowAbove = false } = {}) {
+        const width = popover.offsetWidth;
+        const height = popover.offsetHeight;
         const margin = 8;
         const gap = 6;
         const desiredLeft = alignEnd ? anchorRect.right - width : anchorRect.left;
@@ -13893,7 +13894,7 @@ self.onmessage = (event) => {
         syncRowFilterControls();
         els.rowFilterPopover.classList.add("open");
         els.rowFilterButton.setAttribute("aria-expanded", "true");
-        placeAnchoredPopover(els.rowFilterPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 330 });
+        placeAnchoredPopover(els.rowFilterPopover, anchor.getBoundingClientRect());
         els.rowFilterModeSelect.focus();
       }
 
@@ -16525,8 +16526,6 @@ self.onmessage = (event) => {
         }
         els.clipboardFirstRowHeaderInput.checked = true;
         const rect = anchor.getBoundingClientRect();
-        els.clipboardImportPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`;
-        els.clipboardImportPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 220))}px`;
         els.columnsPopover.classList.remove("open");
         els.columnsButton.setAttribute("aria-expanded", "false");
         closeAddColumnPopover();
@@ -16535,7 +16534,7 @@ self.onmessage = (event) => {
         closeContextMenu();
         els.clipboardImportPopover.classList.add("open");
         els.clipboardImportButton.setAttribute("aria-expanded", "true");
-        setPopoverTransformOrigin(els.clipboardImportPopover, rect);
+        placeAnchoredPopover(els.clipboardImportPopover, rect);
         els.confirmClipboardImportButton.focus();
       }
 
@@ -17102,7 +17101,7 @@ self.onmessage = (event) => {
           els.columnFilterBackdrop.classList.add("open");
           anchor.setAttribute("aria-expanded", "true");
           renderValues();
-          placeAnchoredPopover(els.columnFilterPopover, rect, { fallbackWidth: 360, fallbackHeight: 420, allowAbove: true });
+          placeAnchoredPopover(els.columnFilterPopover, rect, { allowAbove: true });
           els.columnFilterSearchInput.focus();
         }
 
@@ -17601,8 +17600,6 @@ self.onmessage = (event) => {
         els.constantColumnValueInput.value = "";
         syncNewColumnMode();
         const rect = anchor.getBoundingClientRect();
-        els.addColumnPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`;
-        els.addColumnPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 260))}px`;
         els.columnsPopover.classList.remove("open");
         els.columnsButton.setAttribute("aria-expanded", "false");
         closeClipboardImportPopover();
@@ -17611,7 +17608,7 @@ self.onmessage = (event) => {
         closeContextMenu();
         els.addColumnPopover.classList.add("open");
         els.addColumnButton.setAttribute("aria-expanded", "true");
-        setPopoverTransformOrigin(els.addColumnPopover, rect);
+        placeAnchoredPopover(els.addColumnPopover, rect);
         els.newColumnNameInput.focus();
         els.newColumnNameInput.select();
       }
@@ -17805,8 +17802,6 @@ self.onmessage = (event) => {
         renderConcatenateSchemeOptions();
         renderConcatenateRows();
         const rect = anchor.getBoundingClientRect();
-        els.concatenateColumnPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 780))}px`;
-        els.concatenateColumnPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 460))}px`;
         els.columnsPopover.classList.remove("open");
         els.columnsButton.setAttribute("aria-expanded", "false");
         closeClipboardImportPopover();
@@ -17815,7 +17810,7 @@ self.onmessage = (event) => {
         closeContextMenu();
         els.concatenateColumnPopover.classList.add("open");
         els.concatenateColumnButton.setAttribute("aria-expanded", "true");
-        setPopoverTransformOrigin(els.concatenateColumnPopover, rect);
+        placeAnchoredPopover(els.concatenateColumnPopover, rect);
         els.concatenateColumnNameInput.focus();
         els.concatenateColumnNameInput.select();
       }
@@ -18942,7 +18937,7 @@ self.onmessage = (event) => {
         updateExportPanel();
         els.exportPopover.classList.add("open");
         els.exportMenuButton.setAttribute("aria-expanded", "true");
-        placeAnchoredPopover(els.exportPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 260, alignEnd: true });
+        placeAnchoredPopover(els.exportPopover, anchor.getBoundingClientRect(), { alignEnd: true });
         els.exportFormatSelect.focus();
       }
 
@@ -19553,15 +19548,13 @@ self.onmessage = (event) => {
 
       els.columnsButton.addEventListener("click", (event) => {
         const rect = event.currentTarget.getBoundingClientRect();
-        els.columnsPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 310))}px`;
-        els.columnsPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 430))}px`;
         closeClipboardImportPopover();
         closeAddColumnPopover();
         closeConcatenateColumnPopover();
         closeRowFilterPopover();
-        els.columnsPopover.classList.toggle("open");
-        els.columnsButton.setAttribute("aria-expanded", String(els.columnsPopover.classList.contains("open")));
-        if (els.columnsPopover.classList.contains("open")) setPopoverTransformOrigin(els.columnsPopover, rect);
+        const opened = els.columnsPopover.classList.toggle("open");
+        els.columnsButton.setAttribute("aria-expanded", String(opened));
+        if (opened) placeAnchoredPopover(els.columnsPopover, rect);
       });
       els.addColumnButton.addEventListener("click", (event) => openAddColumnPopover(event.currentTarget));
       els.concatenateColumnButton.addEventListener("click", (event) => openConcatenateColumnPopover(event.currentTarget));

@@ -1603,6 +1603,7 @@ mark {
 
 .popover {
   width: 300px;
+  max-width: calc(100vw - 16px);
   max-height: min(520px, 70vh);
   padding: 10px;
   display: none;

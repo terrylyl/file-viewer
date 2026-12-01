@@ -27,7 +27,7 @@ const columnFilterMenu = (() => {
     els.columnFilterBackdrop.classList.add("open");
     anchor.setAttribute("aria-expanded", "true");
     renderValues();
-    placeAnchoredPopover(els.columnFilterPopover, rect, { fallbackWidth: 360, fallbackHeight: 420, allowAbove: true });
+    placeAnchoredPopover(els.columnFilterPopover, rect, { allowAbove: true });
     els.columnFilterSearchInput.focus();
   }
 

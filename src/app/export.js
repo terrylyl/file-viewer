@@ -341,7 +341,7 @@ function openExportPopover(anchor = els.exportMenuButton) {
   updateExportPanel();
   els.exportPopover.classList.add("open");
   els.exportMenuButton.setAttribute("aria-expanded", "true");
-  placeAnchoredPopover(els.exportPopover, anchor.getBoundingClientRect(), { fallbackWidth: 360, fallbackHeight: 260, alignEnd: true });
+  placeAnchoredPopover(els.exportPopover, anchor.getBoundingClientRect(), { alignEnd: true });
   els.exportFormatSelect.focus();
 }
 
