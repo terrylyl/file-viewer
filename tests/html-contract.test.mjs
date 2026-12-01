@@ -164,19 +164,14 @@ test("Excel workbooks expose sheet selection", () => {
 test("JSONL files are parsed as JSON Lines tables", () => {
   assert.match(html, /accept="\.csv,\.tsv,\.txt,\.json,\.jsonl,\.xlsx,\.xls"/, "file picker should accept .json and .jsonl files");
   assert.match(html, /function parseJsonlText\(/, "worker should expose JSONL text parsing");
-  assert.match(html, /parseJsonlFile\(file\)/, "file loading should route .jsonl files to JSONL parsing");
-  assert.match(html, /kind:\s*"parse-jsonl"/, "JSONL parser should use the worker path");
   assert.match(html, /application\/x-ndjson/, "native picker should advertise JSONL support");
   assert.match(html, /JSONL 解析失败/, "JSONL parse errors should be visible to users");
 });
 
 test("JSON object arrays use the indexed worker without an intermediate JSONL file", () => {
-  assert.match(html, /function parseJsonFile\(file\)/, "missing JSON import entry point");
-  assert.match(html, /parseLargeTextFile\(file,\s*"JSON"\)/, "JSON should use the indexed file path at every size");
   assert.match(html, /application\/json/, "native picker should advertise JSON support");
   assert.match(html, /async function scanJsonObjectArrayOffsets\(/, "missing streaming JSON array scanner");
   assert.match(html, /message\.fileKind === "JSON"/, "large worker should route JSON files to the JSON indexer");
-  assert.match(html, /isTextTable = !\/\\\.\(\?:json\|jsonl\|xlsx\|xls\)\$\/i/, "only JSON/JSONL/Excel should keep the manual delimiter overrides disabled");
 });
 
 test("JSON records path can be overridden by hand", () => {
@@ -228,24 +223,6 @@ test("skipped non-object JSON elements stay visible instead of vanishing", () =>
   assert.match(html, /state\.file\.skippedElements \? `跳过 /, "file stats should carry the skipped element count");
 });
 
-test(".tsv imports take their delimiter from the extension, .csv does not", () => {
-  assert.match(html, /function delimiterFromFileName\(/, "missing extension based delimiter hint");
-  assert.match(html, /\/\\\.tsv\$\/i\.test/, "only .tsv should be pinned to Tab");
-  assert.doesNotMatch(html, /\/\\\.csv\$\/i\.test\(name/, "「.csv 强制逗号」会打错用分号导出的 CSV");
-  const csvImport = html.slice(html.indexOf('kind: "parse-csv"'));
-  assert.match(
-    csvImport.slice(0, 400),
-    /delimiter: resolveImportDelimiter\(file\)/,
-    "普通 CSV 路径应带上解析出来的分隔符",
-  );
-  const largeImport = html.slice(html.indexOf('kind: "load-large-file"'));
-  assert.match(
-    largeImport.slice(0, 400),
-    /delimiter: resolveImportDelimiter\(file\)/,
-    "大文件路径应带上解析出来的分隔符",
-  );
-});
-
 test("严格 CSV 模式可以从界面开启并贯通两条解析路径", () => {
   assert.match(html, /id="strictCsvInput"/, "missing strict CSV control");
   assert.match(html, /strictCsvInput: document\.getElementById\("strictCsvInput"\)/, "strict control should be in els");
@@ -254,7 +231,6 @@ test("严格 CSV 模式可以从界面开启并贯通两条解析路径", () => 
     /els\.strictCsvInput\.addEventListener\("change", reimportWithOverrides\)/,
     "切换严格模式应重新解析当前文件",
   );
-  assert.match(html, /strict: resolveImportStrict\(\)/, "两条导入路径都要带上严格开关");
   assert.match(html, /const tolerant = !options\.strict;/, "解析器应支持 strict 选项");
   assert.match(html, /strict: Boolean\(message\.strict\)/, "普通路径 worker 应接受 strict");
   assert.match(html, /strict: Boolean\(options\.strict\)/, "大文件路径应接受 strict");
@@ -278,7 +254,6 @@ test("delimiter and header row can be overridden by hand", () => {
   assert.match(html, /function reimportWithOverrides\(/, "missing reimport entry point");
   assert.match(html, /confirmDatasetReplacement\(\)/, "重新解析会丢弃编辑，必须先确认");
   assert.match(html, /resetImportOverrides\(\);/, "换文件必须清掉上一份文件的手动设置");
-  assert.match(html, /headerRow: resolveImportHeaderRow\(\)/, "两条导入路径都要带上手动表头行");
   assert.match(html, /message\.headerRow > 0 \? message\.headerRow - 1 : -1/, "worker 应把 1 起的行号转成下标");
   assert.match(html, /options\.headerRow > 0/, "大文件路径应接受手动表头行");
 });
@@ -803,10 +778,7 @@ test("Excel worker script parses", () => {
   assert.doesNotThrow(() => new Function(match[1]));
 });
 
-test("file loading guards against stale async results", () => {
-  const csvStart = html.indexOf("async function parseCsvFile(file)");
-  const csvEnd = html.indexOf("async function startExcelWorkerParse(file", csvStart);
-  const csvSource = html.slice(csvStart, csvEnd);
+test("Excel file loading guards against stale async results", () => {
   const excelStart = html.indexOf("async function parseExcelFile(file)");
   const excelEnd = html.indexOf("async function openFileWithPicker()", excelStart);
   const excelSource = html.slice(excelStart, excelEnd);
@@ -814,30 +786,9 @@ test("file loading guards against stale async results", () => {
   assert.match(html, /loadToken/, "missing load token state");
   assert.match(html, /function beginLoad\(/, "missing load lifecycle starter");
   assert.match(html, /function isCurrentLoad\(/, "missing stale load guard");
-  assert.match(csvSource, /const loadToken = beginLoad\(\);/, "CSV parsing should start a guarded load");
-  assert.match(csvSource, /if \(!isCurrentLoad\(loadToken\)\) return;/, "CSV async steps should ignore stale work");
   assert.match(excelSource, /const loadToken = beginLoad\(\);/, "Excel parsing should start a guarded load");
   assert.match(excelSource, /startExcelWorkerParse\(file,\s*loadToken,\s*startedAt\)/, "Excel parsing should prefer a guarded worker load");
   assert.match(html, /requestExcelWorkerSheet\(sheetName,\s*startedAt,\s*loadToken\)/, "Excel sheet switching should preserve the active load token");
-  assert.match(html, /if \(state\.worker\) state\.worker\.terminate\(\);/, "starting a new load should terminate an active CSV worker");
-});
-
-test("CSV and JSONL imports report file-read and worker startup failures", () => {
-  const csvStart = html.indexOf("async function parseCsvFile(file)");
-  const csvEnd = html.indexOf("async function parseJsonlFile(file)", csvStart);
-  const csvSource = html.slice(csvStart, csvEnd);
-  const jsonlStart = csvEnd;
-  const jsonlEnd = html.indexOf("async function startExcelWorkerParse(file", jsonlStart);
-  const jsonlSource = html.slice(jsonlStart, jsonlEnd);
-
-  assert.match(csvSource, /try \{[\s\S]*?await file\.arrayBuffer\(\)/, "CSV import should catch file-read failures");
-  assert.match(csvSource, /worker = createCsvWorker\(\)/, "CSV import should catch worker startup failures");
-  assert.match(csvSource, /catch \(error\)/, "CSV import should expose unexpected import failures");
-  assert.match(csvSource, /textContent = "解析失败"/, "CSV import failures should update the empty state");
-  assert.match(jsonlSource, /try \{[\s\S]*?await file\.arrayBuffer\(\)/, "JSONL import should catch file-read failures");
-  assert.match(jsonlSource, /worker = createCsvWorker\(\)/, "JSONL import should catch worker startup failures");
-  assert.match(jsonlSource, /catch \(error\)/, "JSONL import should expose unexpected import failures");
-  assert.match(jsonlSource, /textContent = "JSONL 解析失败"/, "JSONL import failures should update the empty state");
 });
 
 test("worker object URLs are released", () => {

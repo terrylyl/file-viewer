@@ -331,7 +331,7 @@ const state = {
   // 最近一次 pointerdown 的落点。click 的 target 是 mousedown/mouseup 目标的最近
   // 共同祖先，只看它会把"在弹层里划选文字然后拖出去松手"误判成"点了弹层外面"。
   lastPointerDownTarget: null,
-  worker: null,
+  loadingWorker: null,
   largeLoadWatchdog: 0,
   largeDataWorker: null,
   largeData: null,
@@ -387,8 +387,8 @@ function beginLoad() {
   state.loadToken += 1;
   if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
   state.largeLoadWatchdog = 0;
-  if (state.worker) state.worker.terminate();
-  state.worker = null;
+  if (state.loadingWorker) state.loadingWorker.terminate();
+  state.loadingWorker = null;
   if (state.largeDataWorker) state.largeDataWorker.terminate();
   state.largeDataWorker = null;
   state.largeData = null;

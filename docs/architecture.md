@@ -99,7 +99,7 @@ Typical CSV/JSONL path:
 ```text
 File selected or dropped
 → handleFiles(...)
-→ parseCsvFile(...) or parseJsonlFile(...)
+→ parseTextFile(file, fileKind)
 → csv-worker-source parses text
 → worker returns { headers, rows, issues, file }
 → setDataset(result)
@@ -194,7 +194,7 @@ Important `state` groups:
 | Recovery | `datasetRecoveryKey`, `pendingRecoveryDraft`, `recoveryDraftSaveTimer`, `hasBeforeUnloadGuard` | Local edit draft, matching state, delayed persistence, and leave-page protection. |
 | Selection | `selectionAnchor`, `selectionRange`, `selectionDrag` | Spreadsheet-style cell, row, column, and all-table selection. |
 | Rendering | `renderQueued`, `headerDirty`, `cellVersions`, `cellRenderCache` | Render scheduling and visible cell node caching. |
-| Workers | `worker`, `queryWorker`, `queryToken`, `queryRowsVersion`, `queryWorkerReadyVersion`, `queryWorkerDirty` | CSV/JSONL parse worker and query worker lifecycle. |
+| Workers | `loadingWorker`, `queryWorker`, `queryToken`, `queryRowsVersion`, `queryWorkerReadyVersion`, `queryWorkerDirty` | 正在导入文本的 Worker 和常规查询 Worker 生命周期。 |
 | Large text | `largeDataWorker`, `largeData` | Original-file byte offsets, byte-bounded preview/cell/row caches, remote reads, and edit overlays. |
 | Modal/detail | `detailVisibleChars`, `detailVisibleStart`, `modalVisibleChars`, `modalVisibleStart`, `modalCell`, `modalSplitResize`, `modalResize` | Paged large-cell viewing and split/resize state. |
 

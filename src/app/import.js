@@ -140,29 +140,14 @@ function setDataset(result) {
   setProgress(1, "解析完成");
 }
 
-function shouldUseLargeTextDataPath(file) {
-  return file.size >= LARGE_TEXT_FILE_THRESHOLD;
-}
-
-// .tsv 的分隔符由扩展名确定：带标题行的 TSV 会被探测判成逗号，而扩展名是确定的证据。
-// .csv 不强制逗号——部分地区导出的 CSV 用分号。
-function delimiterFromFileName(name) {
-  return /\.tsv$/i.test(name || "") ? "\t" : "";
-}
-
-// 手动指定优先于扩展名，扩展名优先于探测。探测本身存在无法消除的歧义
-// （前言行与正文里的 Markdown 表格在前 20 条记录里是同构的），所以必须有人工兜底。
-function resolveImportDelimiter(file) {
-  return els.delimiterSelect.value || delimiterFromFileName(file?.name);
-}
-
-function resolveImportHeaderRow() {
-  const value = Number.parseInt(els.headerRowInput.value, 10);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function resolveImportStrict() {
-  return els.strictCsvInput.checked;
+// 手动指定优先于 .tsv 扩展名，扩展名优先于探测。CSV 仍可能用分号等分隔符。
+function getCsvImportOptions(file) {
+  const headerRow = Number.parseInt(els.headerRowInput.value, 10);
+  return {
+    delimiter: els.delimiterSelect.value || (/\.tsv$/i.test(file.name) ? "\t" : ""),
+    headerRow: Number.isFinite(headerRow) && headerRow > 0 ? headerRow : 0,
+    strict: els.strictCsvInput.checked,
+  };
 }
 
 function setImportOverridesEnabled(enabled) {
@@ -175,10 +160,6 @@ function setImportOverridesEnabled(enabled) {
 function setJsonPathOverrideEnabled(enabled) {
   els.jsonRecordsPathLabel.hidden = !enabled;
   els.jsonRecordsPathInput.disabled = !enabled;
-}
-
-function resolveImportRecordsPath() {
-  return els.jsonRecordsPathInput.value.trim();
 }
 
 // 换文件时必须清掉：上一份文件的手动分隔符静默套到新文件上比探测判错更难查。
@@ -194,7 +175,7 @@ function reimportWithOverrides() {
   const file = state.sourceTextFile;
   if (!file) return;
   if (!confirmDatasetReplacement()) return;
-  parseCsvFile(file);
+  parseTextFile(file, "CSV");
 }
 
 // 记录路径改了要重扫一遍原文件；大文件模式下原始 File 一直握在手里，不用重新选。
@@ -202,11 +183,11 @@ function reimportJsonWithRecordsPath() {
   const file = state.sourceJsonFile;
   if (!file) return;
   if (!confirmDatasetReplacement()) return;
-  parseJsonFile(file);
+  parseTextFile(file, "JSON");
 }
 
 function cancelActiveLoad() {
-  if (!state.worker) return;
+  if (!state.loadingWorker) return;
   beginLoad();
   setProgress(0, "已取消读取");
   els.emptyState.style.display = "grid";
@@ -245,7 +226,7 @@ async function parseLargeTextFile(file, fileKind) {
     if (!isCurrentLoad(loadToken)) return;
     clearLoadWatchdog();
     els.cancelLoadButton.hidden = true;
-    state.worker = null;
+    state.loadingWorker = null;
     worker?.terminate();
     setProgress(0, `${indexedLabel}解析失败：${message}`);
     els.emptyState.querySelector("strong").textContent = `${indexedLabel}解析失败`;
@@ -257,7 +238,7 @@ async function parseLargeTextFile(file, fileKind) {
     failLargeLoad(error.message || "当前浏览器无法启动大文件 Worker");
     return;
   }
-  state.worker = worker;
+  state.loadingWorker = worker;
   state.largeLoadWatchdog = window.setInterval(() => {
     if (!isCurrentLoad(loadToken)) {
       clearLoadWatchdog();
@@ -283,7 +264,7 @@ async function parseLargeTextFile(file, fileKind) {
     if (message.type === "loaded") {
       clearLoadWatchdog();
       els.cancelLoadButton.hidden = true;
-      state.worker = null;
+      state.loadingWorker = null;
       setDataset({ ...message.result, largeWorker: worker, rowCount: message.result.rowCount });
       // 自动识别出来的路径回填成 placeholder：使用者要改的时候才知道从哪儿改起
       if (fileKind === "JSON") els.jsonRecordsPathInput.placeholder = message.result.file?.delimiter || "自动";
@@ -308,13 +289,9 @@ async function parseLargeTextFile(file, fileKind) {
     kind: "load-large-file",
     file,
     fileKind,
-    delimiter: resolveImportDelimiter(file),
-    headerRow: resolveImportHeaderRow(),
-    strict: resolveImportStrict(),
-    recordsPath: fileKind === "JSON" ? resolveImportRecordsPath() : "",
+    ...(fileKind === "CSV" ? getCsvImportOptions(file) : {}),
+    recordsPath: fileKind === "JSON" ? els.jsonRecordsPathInput.value.trim() : "",
     encoding: els.encodingSelect.value,
-    previewLimit: PREVIEW_LIMIT,
-    longFieldThreshold: 50000,
   });
 }
 
@@ -384,128 +361,67 @@ function loadExcelSheet(sheetName, startedAt = Date.now(), loadToken = state.loa
   setProgress(0, "Excel Sheet Worker 不可用");
 }
 
-async function parseCsvFile(file) {
-  if (shouldUseLargeTextDataPath(file)) {
-    await parseLargeTextFile(file, "CSV");
-    return;
+async function parseTextFile(file, fileKind) {
+  if (fileKind === "JSON" || file.size >= LARGE_TEXT_FILE_THRESHOLD) {
+    return parseLargeTextFile(file, fileKind);
   }
   const loadToken = beginLoad();
+  const isJsonl = fileKind === "JSONL";
+  const failureTitle = isJsonl ? "JSONL 解析失败" : "解析失败";
   resetExcelWorkbook();
-  setProgress(0.02, "读取文件");
+  setProgress(0.02, isJsonl ? "读取 JSONL 文件" : "读取文件");
   els.emptyState.style.display = "grid";
-  els.emptyState.querySelector("strong").textContent = "正在解析";
+  els.emptyState.querySelector("strong").textContent = isJsonl ? "正在解析 JSONL" : "正在解析";
   els.emptyState.querySelector("span").textContent = file.name;
+
   let worker = null;
+  const releaseWorker = () => {
+    if (!worker) return;
+    worker.terminate();
+    state.loadingWorker = null;
+  };
+  const fail = (message) => {
+    if (!isCurrentLoad(loadToken) || (worker && worker !== state.loadingWorker)) return;
+    releaseWorker();
+    setProgress(0, `${failureTitle}：${message}`);
+    els.emptyState.querySelector("strong").textContent = failureTitle;
+    els.emptyState.querySelector("span").textContent = message;
+  };
   try {
     const buffer = await file.arrayBuffer();
     if (!isCurrentLoad(loadToken)) return;
 
     worker = createCsvWorker();
-    state.worker = worker;
+    state.loadingWorker = worker;
     worker.onmessage = (event) => {
-      if (!isCurrentLoad(loadToken)) return;
+      if (!isCurrentLoad(loadToken) || worker !== state.loadingWorker) return;
       const message = event.data || {};
       if (message.type === "progress") {
         setProgress(message.progress, message.stage);
       } else if (message.type === "complete") {
+        releaseWorker();
         setDataset(message.result);
-        worker.terminate();
-        if (state.worker === worker) state.worker = null;
       } else if (message.type === "error") {
-        setProgress(0, `解析失败：${message.message}`);
-        els.emptyState.querySelector("strong").textContent = "解析失败";
-        els.emptyState.querySelector("span").textContent = message.message;
-        worker.terminate();
-        if (state.worker === worker) state.worker = null;
+        fail(message.message);
       }
     };
-
-    worker.postMessage(
-      {
-        kind: "parse-csv",
-        fileName: file.name,
-        fileSize: file.size,
-        fileLastModified: file.lastModified,
-        delimiter: resolveImportDelimiter(file),
-        headerRow: resolveImportHeaderRow(),
-        strict: resolveImportStrict(),
-        encoding: els.encodingSelect.value,
-        previewLimit: PREVIEW_LIMIT,
-        longFieldThreshold: 50000,
-        buffer,
-      },
-      [buffer],
-    );
-  } catch (error) {
-    if (!isCurrentLoad(loadToken)) return;
-    if (worker) worker.terminate();
-    if (state.worker === worker) state.worker = null;
-    setProgress(0, `解析失败：${error.message}`);
-    els.emptyState.querySelector("strong").textContent = "解析失败";
-    els.emptyState.querySelector("span").textContent = error.message;
-  }
-}
-
-async function parseJsonlFile(file) {
-  if (shouldUseLargeTextDataPath(file)) {
-    await parseLargeTextFile(file, "JSONL");
-    return;
-  }
-  const loadToken = beginLoad();
-  resetExcelWorkbook();
-  setProgress(0.02, "读取 JSONL 文件");
-  els.emptyState.style.display = "grid";
-  els.emptyState.querySelector("strong").textContent = "正在解析 JSONL";
-  els.emptyState.querySelector("span").textContent = file.name;
-  let worker = null;
-  try {
-    const buffer = await file.arrayBuffer();
-    if (!isCurrentLoad(loadToken)) return;
-
-    worker = createCsvWorker();
-    state.worker = worker;
-    worker.onmessage = (event) => {
-      if (!isCurrentLoad(loadToken)) return;
-      const message = event.data || {};
-      if (message.type === "progress") {
-        setProgress(message.progress, message.stage);
-      } else if (message.type === "complete") {
-        setDataset(message.result);
-        worker.terminate();
-        if (state.worker === worker) state.worker = null;
-      } else if (message.type === "error") {
-        setProgress(0, `JSONL 解析失败：${message.message}`);
-        els.emptyState.querySelector("strong").textContent = "JSONL 解析失败";
-        els.emptyState.querySelector("span").textContent = message.message;
-        worker.terminate();
-        if (state.worker === worker) state.worker = null;
-      }
+    worker.onerror = (event) => {
+      event.preventDefault?.();
+      fail(event.message || "解析 Worker 意外退出");
     };
-
-    worker.postMessage(
-      {
-        kind: "parse-jsonl",
-        fileName: file.name,
-        fileSize: file.size,
-        fileLastModified: file.lastModified,
-        encoding: els.encodingSelect.value,
-        longFieldThreshold: 50000,
-        buffer,
-      },
-      [buffer],
-    );
+    worker.onmessageerror = () => fail("解析 Worker 返回的数据无法读取");
+    worker.postMessage({
+      kind: isJsonl ? "parse-jsonl" : "parse-csv",
+      fileName: file.name,
+      fileSize: file.size,
+      fileLastModified: file.lastModified,
+      encoding: els.encodingSelect.value,
+      ...(isJsonl ? {} : getCsvImportOptions(file)),
+      buffer,
+    }, [buffer]);
   } catch (error) {
-    if (!isCurrentLoad(loadToken)) return;
-    if (worker) worker.terminate();
-    if (state.worker === worker) state.worker = null;
-    setProgress(0, `JSONL 解析失败：${error.message}`);
-    els.emptyState.querySelector("strong").textContent = "JSONL 解析失败";
-    els.emptyState.querySelector("span").textContent = error.message;
+    fail(error.message);
   }
-}
-
-async function parseJsonFile(file) {
-  await parseLargeTextFile(file, "JSON");
 }
 
 function refreshIssuesAfterCellEdits(rowIndexes) {
@@ -626,7 +542,10 @@ function handleFiles(files, sourceFileHandle = null) {
     if (els.fileInput) els.fileInput.value = "";
     return;
   }
-  const lower = file.name.toLocaleLowerCase();
+  let fileKind = "CSV";
+  if (/\.xlsx?$/i.test(file.name)) fileKind = "Excel";
+  else if (/\.json$/i.test(file.name)) fileKind = "JSON";
+  else if (/\.jsonl$/i.test(file.name)) fileKind = "JSONL";
   els.fileHint.textContent = file.name;
   els.fileHint.title = file.name;
   state.sourceFileHandle = sourceFileHandle;
@@ -636,19 +555,10 @@ function handleFiles(files, sourceFileHandle = null) {
   closeClipboardImportPopover();
   // 手动分隔符/表头行只对上一份文件成立，换文件一律回到自动
   resetImportOverrides();
-  const isTextTable = !/\.(?:json|jsonl|xlsx|xls)$/i.test(lower);
-  state.sourceTextFile = isTextTable ? file : null;
-  const isJson = /.json$/i.test(lower);
-  state.sourceJsonFile = isJson ? file : null;
-  setImportOverridesEnabled(isTextTable);
-  setJsonPathOverrideEnabled(isJson);
-  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
-    parseExcelFile(file);
-  } else if (lower.endsWith(".json")) {
-    parseJsonFile(file);
-  } else if (lower.endsWith(".jsonl")) {
-    parseJsonlFile(file);
-  } else {
-    parseCsvFile(file);
-  }
+  state.sourceTextFile = fileKind === "CSV" ? file : null;
+  state.sourceJsonFile = fileKind === "JSON" ? file : null;
+  setImportOverridesEnabled(fileKind === "CSV");
+  setJsonPathOverrideEnabled(fileKind === "JSON");
+  if (fileKind === "Excel") parseExcelFile(file);
+  else parseTextFile(file, fileKind);
 }
