@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-ZJU571KnY92ImdBBS/o/2uHisLzqw9zhqcMmzVjU9uY='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-cGQjPWEgASvo7xBXsVlliehkzSH+mTqYIxcV9wGBG+U='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12201,21 +12201,22 @@ self.onmessage = (event) => {
         return state.largeData.cellCache.get(getCellKey(rowIndex, columnIndex))?.value;
       }
 
-      async function readDataCellValues(cells) {
-        const loadToken = state.loadToken;
-        const cellVersions = state.cellVersions;
-        const versions = cells.map(({ rowIndex, columnIndex }) => getCellVersion(rowIndex, columnIndex));
-        const values = [];
-        for (const { rowIndex, columnIndex } of cells) {
-          const value = isLargeDataMode()
-            ? (await requestLargeCell(rowIndex, columnIndex))?.value
-            : getDataCellValue(rowIndex, columnIndex);
-          if (!isCurrentLoad(loadToken) || cellVersions !== state.cellVersions) return null;
-          values.push(String(value ?? ""));
-        }
-        return cells.some((cell, index) => getCellVersion(cell.rowIndex, cell.columnIndex) !== versions[index])
-          ? null
-          : values;
+      function getCellMeta(rowIndex, columnIndex) {
+        if (!state.cellMeta || !state.cellMeta.size) return null;
+        return state.cellMeta.get(getCellKey(rowIndex, columnIndex)) || null;
+      }
+
+      function getCellKey(rowIndex, columnIndex) {
+        return `${rowIndex}:${columnIndex}`;
+      }
+
+      function getCellVersion(rowIndex, columnIndex) {
+        return state.cellVersions.get(getCellKey(rowIndex, columnIndex)) || 0;
+      }
+
+      function touchCellVersion(rowIndex, columnIndex) {
+        const key = getCellKey(rowIndex, columnIndex);
+        state.cellVersions.set(key, (state.cellVersions.get(key) || 0) + 1);
       }
 
       function estimateLargeTextBytes(value) {
@@ -14449,24 +14450,6 @@ self.onmessage = (event) => {
         return state.customColumns.has(columnIndex);
       }
 
-      function getCellMeta(rowIndex, columnIndex) {
-        if (!state.cellMeta || !state.cellMeta.size) return null;
-        return state.cellMeta.get(`${rowIndex}:${columnIndex}`) || null;
-      }
-
-      function getCellKey(rowIndex, columnIndex) {
-        return `${rowIndex}:${columnIndex}`;
-      }
-
-      function getCellVersion(rowIndex, columnIndex) {
-        return state.cellVersions.get(getCellKey(rowIndex, columnIndex)) || 0;
-      }
-
-      function touchCellVersion(rowIndex, columnIndex) {
-        const key = getCellKey(rowIndex, columnIndex);
-        state.cellVersions.set(key, (state.cellVersions.get(key) || 0) + 1);
-      }
-
       function invalidateCellRenderCache(rowIndex = null, columnIndex = null) {
         if (rowIndex == null || columnIndex == null) {
           state.cellRenderCache.clear();
@@ -15502,6 +15485,23 @@ self.onmessage = (event) => {
         renderDetail();
       }
 
+      async function readCellsForEdit(cells) {
+        const loadToken = state.loadToken;
+        const cellVersions = state.cellVersions;
+        const versions = cells.map(({ rowIndex, columnIndex }) => getCellVersion(rowIndex, columnIndex));
+        const values = [];
+        for (const { rowIndex, columnIndex } of cells) {
+          const value = isLargeDataMode()
+            ? (await requestLargeCell(rowIndex, columnIndex))?.value
+            : getDataCellValue(rowIndex, columnIndex);
+          if (!isCurrentLoad(loadToken) || cellVersions !== state.cellVersions) return null;
+          values.push(String(value ?? ""));
+        }
+        return cells.some((cell, index) => getCellVersion(cell.rowIndex, cell.columnIndex) !== versions[index])
+          ? null
+          : values;
+      }
+
       function setCellValue(rowIndex, columnIndex, value, options = {}) {
         if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
         const row = getDataRow(rowIndex);
@@ -16206,7 +16206,7 @@ self.onmessage = (event) => {
           Number.isInteger(change.columnIndex) && change.columnIndex >= 0 && change.columnIndex < state.headers.length);
         let previousValues;
         try {
-          previousValues = await readDataCellValues(targets);
+          previousValues = await readCellsForEdit(targets);
         } catch (error) {
           if (!isCurrentLoad(loadToken) || state.pendingRecoveryDraft !== draft) return;
           els.leftStatus.textContent = `恢复草稿失败：${error.message}`;
@@ -16540,7 +16540,7 @@ self.onmessage = (event) => {
         if (isLargeDataMode()) {
           const loadToken = state.loadToken;
           els.leftStatus.textContent = "正在读取粘贴目标的原始内容…";
-          readDataCellValues(cells).then((values) => {
+          readCellsForEdit(cells).then((values) => {
             if (!isCurrentLoad(loadToken)) return;
             if (values) applyValues(values);
             else els.leftStatus.textContent = "粘贴目标已更改，请重新粘贴";

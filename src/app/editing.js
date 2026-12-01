@@ -97,6 +97,23 @@ function cancelCellEdit() {
   renderDetail();
 }
 
+async function readCellsForEdit(cells) {
+  const loadToken = state.loadToken;
+  const cellVersions = state.cellVersions;
+  const versions = cells.map(({ rowIndex, columnIndex }) => getCellVersion(rowIndex, columnIndex));
+  const values = [];
+  for (const { rowIndex, columnIndex } of cells) {
+    const value = isLargeDataMode()
+      ? (await requestLargeCell(rowIndex, columnIndex))?.value
+      : getDataCellValue(rowIndex, columnIndex);
+    if (!isCurrentLoad(loadToken) || cellVersions !== state.cellVersions) return null;
+    values.push(String(value ?? ""));
+  }
+  return cells.some((cell, index) => getCellVersion(cell.rowIndex, cell.columnIndex) !== versions[index])
+    ? null
+    : values;
+}
+
 function setCellValue(rowIndex, columnIndex, value, options = {}) {
   if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
   const row = getDataRow(rowIndex);

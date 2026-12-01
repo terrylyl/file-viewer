@@ -290,7 +290,7 @@ function pasteClipboardTextIntoSelection(text) {
   if (isLargeDataMode()) {
     const loadToken = state.loadToken;
     els.leftStatus.textContent = "正在读取粘贴目标的原始内容…";
-    readDataCellValues(cells).then((values) => {
+    readCellsForEdit(cells).then((values) => {
       if (!isCurrentLoad(loadToken)) return;
       if (values) applyValues(values);
       else els.leftStatus.textContent = "粘贴目标已更改，请重新粘贴";

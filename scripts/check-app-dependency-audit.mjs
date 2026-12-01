@@ -58,6 +58,11 @@ try {
   const report = runAudit(1);
   assert.deepEqual(report.sharedToApp, expected);
   assert.deepEqual(report.entryImports, expected);
+  writeFileSync(join(fixture, "src/app/grid.js"), "function repaint() {}\n");
+  writeFileSync(join(fixture, "src/app/row-store.js"), "function readRow() { repaint(); }\n");
+  assert.deepEqual(runAudit(1).rowStoreToWorkflow, [{
+    from: "src/app/row-store.js", to: "src/app/grid.js", symbols: ["repaint"], cyclic: false,
+  }]);
   console.log("Dependency audit fixtures passed.");
 } finally {
   rmSync(fixture, { recursive: true, force: true });

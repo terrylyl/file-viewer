@@ -218,7 +218,7 @@ async function restoreRecoveryDraft() {
     Number.isInteger(change.columnIndex) && change.columnIndex >= 0 && change.columnIndex < state.headers.length);
   let previousValues;
   try {
-    previousValues = await readDataCellValues(targets);
+    previousValues = await readCellsForEdit(targets);
   } catch (error) {
     if (!isCurrentLoad(loadToken) || state.pendingRecoveryDraft !== draft) return;
     els.leftStatus.textContent = `恢复草稿失败：${error.message}`;

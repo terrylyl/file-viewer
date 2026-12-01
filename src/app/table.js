@@ -129,24 +129,6 @@ function isCustomColumn(columnIndex) {
   return state.customColumns.has(columnIndex);
 }
 
-function getCellMeta(rowIndex, columnIndex) {
-  if (!state.cellMeta || !state.cellMeta.size) return null;
-  return state.cellMeta.get(`${rowIndex}:${columnIndex}`) || null;
-}
-
-function getCellKey(rowIndex, columnIndex) {
-  return `${rowIndex}:${columnIndex}`;
-}
-
-function getCellVersion(rowIndex, columnIndex) {
-  return state.cellVersions.get(getCellKey(rowIndex, columnIndex)) || 0;
-}
-
-function touchCellVersion(rowIndex, columnIndex) {
-  const key = getCellKey(rowIndex, columnIndex);
-  state.cellVersions.set(key, (state.cellVersions.get(key) || 0) + 1);
-}
-
 function invalidateCellRenderCache(rowIndex = null, columnIndex = null) {
   if (rowIndex == null || columnIndex == null) {
     state.cellRenderCache.clear();

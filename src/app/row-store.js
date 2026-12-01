@@ -107,19 +107,20 @@ function getDataCellValue(rowIndex, columnIndex) {
   return state.largeData.cellCache.get(getCellKey(rowIndex, columnIndex))?.value;
 }
 
-async function readDataCellValues(cells) {
-  const loadToken = state.loadToken;
-  const cellVersions = state.cellVersions;
-  const versions = cells.map(({ rowIndex, columnIndex }) => getCellVersion(rowIndex, columnIndex));
-  const values = [];
-  for (const { rowIndex, columnIndex } of cells) {
-    const value = isLargeDataMode()
-      ? (await requestLargeCell(rowIndex, columnIndex))?.value
-      : getDataCellValue(rowIndex, columnIndex);
-    if (!isCurrentLoad(loadToken) || cellVersions !== state.cellVersions) return null;
-    values.push(String(value ?? ""));
-  }
-  return cells.some((cell, index) => getCellVersion(cell.rowIndex, cell.columnIndex) !== versions[index])
-    ? null
-    : values;
+function getCellMeta(rowIndex, columnIndex) {
+  if (!state.cellMeta || !state.cellMeta.size) return null;
+  return state.cellMeta.get(getCellKey(rowIndex, columnIndex)) || null;
+}
+
+function getCellKey(rowIndex, columnIndex) {
+  return `${rowIndex}:${columnIndex}`;
+}
+
+function getCellVersion(rowIndex, columnIndex) {
+  return state.cellVersions.get(getCellKey(rowIndex, columnIndex)) || 0;
+}
+
+function touchCellVersion(rowIndex, columnIndex) {
+  const key = getCellKey(rowIndex, columnIndex);
+  state.cellVersions.set(key, (state.cellVersions.get(key) || 0) + 1);
 }

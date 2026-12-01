@@ -28,8 +28,8 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 
 - `index.template.html`: single-page shell with inline placeholders.
 - `src/app/state.js`: constants, DOM references, mutable application state, Worker factories, and load tokens.
-- `src/app/row-store.js`: the chunked and large-file row facades, and the mode-aware reads (`getDataRow`, `getDisplayRow`, `getDataCellValue`).
-- `src/app/large-data.js`: large-file caches, on-demand cell/row/preview requests, and the large-data Worker message handler.
+- `src/app/row-store.js` 管理分块和索引行代理、同步单元格读取、坐标键、元数据与编辑版本。
+- `src/app/large-data.js` 管理索引缓存、Worker 会话与按需读取。
 - `src/app/file-io.js`: downloads, File System Access saves, progress, toasts, and small formatting helpers.
 - `src/app/xlsx-zip.js`: reads the XLSX container without SheetJS — size limits and the XLSX-to-CSV conversion fallback.
 - `src/app/dialogs.js`: managed dialog open/close, focus trapping, and outside-interaction detection.
@@ -39,7 +39,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/profile.js`: column-profile requests, cache rendering, detail-panel mode switching, and profile filter actions.
 - `src/app/table.js`: cell rendering, selection, and virtualized grid rendering.
 - `src/app/resize.js`: column, modal, and detail-panel resize interactions.
-- `src/app/editing.js`: cell writes, edit tracking, undo/redo history, highlights, and the detail and modal views.
+- `src/app/editing.js` 管理单元格写入、批量编辑前的版本校验、撤销重做、标记及详情和预览界面。
 - `src/app/recovery-draft.js`: local edit-recovery drafts and the leave-page guard.
 - `src/app/clipboard.js`: copying selections, clipboard import, and pasting into custom columns.
 - `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
@@ -417,7 +417,7 @@ Export uses current `viewIndices` and visible columns. CSV export is chunked thr
 
 Recovery drafts contain only the changed cell coordinates and values, not the complete source file. They are written immediately to `sessionStorage` and best-effort to IndexedDB. The draft key combines file kind, name, size, modification time, and sheet/delimiter so a matching draft can be offered after the same file is loaded again. Do not broaden this into complete-file persistence without revisiting the local-data privacy statement and capacity limits.
 
-恢复草稿与大文件批量粘贴共用 `readDataCellValues(...)` 预读全部目标的真实原值，读取成功后才同步应用整批修改。原值快照独立于可淘汰的单元格缓存，并同时用于编辑追踪和撤销历史；预读期间切换数据集、改变列结构或编辑目标单元格会取消该批操作。待恢复草稿在成功应用前保留在 `pendingRecoveryDraft`，自动保存和页面离开时的 flush 不得覆盖它；读取失败保留完整草稿与恢复弹窗，允许重试。
+恢复草稿与大文件批量粘贴共用 `readCellsForEdit(...)` 预读全部目标的真实原值，读取成功后才同步应用整批修改。原值快照独立于可淘汰的单元格缓存，并同时用于编辑追踪和撤销历史；预读期间切换数据集、改变列结构或编辑目标单元格会取消该批操作。待恢复草稿在成功应用前保留在 `pendingRecoveryDraft`，自动保存和页面离开时的 flush 不得覆盖它；读取失败保留完整草稿与恢复弹窗，允许重试。
 
 ## Async And Stale Result Guards
 
