@@ -64,3 +64,19 @@ test("shared fragments load independently in a classic script without host facil
     assert.doesNotThrow(() => script.runInNewContext());
   }
 });
+
+test("build rejects duplicate declarations in each assembled runtime scope", (t) => {
+  const { read, write, build } = createBuildFixture(t);
+  for (const [path, symbol, target] of [
+    ["src/app/state.js", "getDataRow", "APP_JS"],
+    ["src/workers/query-worker.js", "countColumnValues", "QUERY_WORKER"],
+  ]) {
+    const original = read(path);
+    write(path, `function ${symbol}() {}\n${original}`);
+    const result = build();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp(target));
+    assert.match(result.stderr, new RegExp(`Identifier '${symbol}' has already been declared`));
+    write(path, original);
+  }
+});

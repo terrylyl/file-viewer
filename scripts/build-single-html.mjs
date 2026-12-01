@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { Script } from "node:vm";
 
 const templatePath = "index.template.html";
 const outputPath = "index.html";
@@ -93,9 +94,13 @@ const [template, css, sourceEntries] = await Promise.all([
   Promise.all([...paths].map(async (path) => [path, await readSource(path)])),
 ]);
 const sourceByPath = new Map(sourceEntries);
-const scripts = Object.fromEntries(Object.entries(scriptSources).map(([key, paths]) =>
-  [key, paths.map((path) => sourceByPath.get(path)).filter(Boolean).join("\n\n")],
-));
+const scripts = Object.fromEntries(Object.entries(scriptSources).map(([key, inputs]) => {
+  const ownedSource = inputs.filter((path) => path !== sheetJsPath)
+    .map((path) => sourceByPath.get(path)).join("\n\n");
+  // 块级严格模式禁止同名函数声明，运行产物继续使用原有经典脚本作用域。
+  new Script(`"use strict";\n{\n${ownedSource}\n}`, { filename: key });
+  return [key, inputs.map((path) => sourceByPath.get(path)).filter(Boolean).join("\n\n")];
+}));
 scripts.APP_JS = indentBlock(scripts.APP_JS);
 const inlineAppHash = createHash("sha256").update(`\n${scripts.APP_JS}\n    `).digest("base64");
 const contentSecurityPolicy = [

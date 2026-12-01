@@ -101,5 +101,6 @@ git restore index.template.html src scripts/build-single-html.mjs docs/single-ht
 - `src/` 是维护源码，不需要发给最终使用者。
 - 这个方案没有引入 bundler；构建脚本只是读取文件并做文本内联。
 - `scriptSources` 声明每个脚本目标的输入片段。模板中的每个已声明占位符必须恰好出现一次，构建会拒绝未知占位符。
+- 构建用严格块作用域检查每个自有脚本目标，阻止片段间的同名顶层声明被静默覆盖。浏览器仍执行原有的经典脚本，SheetJS 由锁定哈希及 Excel Worker 运行时测试验证。
 - Git 固定单页模板和产物的 LF 换行，并按原始字节检出 SheetJS 和 CSV 测试夹具。CI 同时在 Linux 和启用 `core.autocrlf` 的 Windows 上验证构建。
 - 修改 `index.html` 后再运行 `npm run build` 会被 `src/` 重新覆盖，所以后续维护应优先修改 `src/`。
