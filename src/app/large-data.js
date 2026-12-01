@@ -234,12 +234,7 @@ function initializeLargeDataWorker(worker, result) {
     data.workerError = new Error(message);
     worker.terminate();
     rejectLargeDataRequests(data, data.workerError);
-    for (const [columnKey, token] of state.columnValueTokens) {
-      failIndexedQueryRequest("unique-values", token, message, Number(columnKey));
-    }
-    for (const [columnKey, token] of state.columnProfileTokens) {
-      failIndexedQueryRequest("column-profile", token, message, Number(columnKey));
-    }
+    failPendingColumnScans(message);
     els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
   };
   worker.onerror = (event) => {

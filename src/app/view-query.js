@@ -20,6 +20,15 @@ function applyColumnScanReply(message) {
   return applyColumnValueReply(message, columnFilterMenu.onValuesReply) || applyColumnProfileReply(message);
 }
 
+function failPendingColumnScans(message) {
+  for (const [columnKey, token] of state.columnValueTokens) {
+    applyColumnScanReply({ type: "unique-values-error", token, columnIndex: Number(columnKey), message });
+  }
+  for (const [columnKey, token] of state.columnProfileTokens) {
+    applyColumnScanReply({ type: "column-profile-error", token, columnIndex: Number(columnKey), message });
+  }
+}
+
 function failIndexedQueryRequest(kind, token, message, columnIndex) {
   if (kind === "query") {
     if (token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message}`;
@@ -41,7 +50,20 @@ function postQueryWorkerRequest(kind, token, payload) {
 function seedQueryWorker() {
   terminateQueryWorker();
   if (!state.rows.length) return;
-  const worker = createQueryWorker();
+  let worker = null;
+  const useInMemoryQuery = (message) => {
+    if (worker !== state.queryWorker) return;
+    terminateQueryWorker();
+    failPendingColumnScans(message);
+    els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
+    recomputeView();
+  };
+  try {
+    worker = createQueryWorker();
+  } catch (error) {
+    useInMemoryQuery(error.message);
+    return;
+  }
   const version = state.queryRowsVersion + 1;
   state.queryRowsVersion = version;
   state.queryWorker = worker;
@@ -71,13 +93,22 @@ function seedQueryWorker() {
     }
     applyColumnScanReply(message);
   };
-  worker.postMessage({
-    kind: "set-data",
-    version,
-    chunks: state.rowChunks,
-    rowCount: state.rows.length,
-    chunkSize: ROW_CHUNK_SIZE,
-  });
+  worker.onerror = (event) => {
+    event.preventDefault?.();
+    useInMemoryQuery(event.message || "后台计算意外结束");
+  };
+  worker.onmessageerror = () => useInMemoryQuery("Worker 返回的数据无法读取");
+  try {
+    worker.postMessage({
+      kind: "set-data",
+      version,
+      chunks: state.rowChunks,
+      rowCount: state.rows.length,
+      chunkSize: ROW_CHUNK_SIZE,
+    });
+  } catch (error) {
+    useInMemoryQuery(error.message);
+  }
 }
 
 function startDatasetView() {

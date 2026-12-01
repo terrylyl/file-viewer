@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-iAvO4DZLC2nYDW6MBoeHj55HRFQ0EEnErfsck56zdIM='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-TgpRwwan0szW0AqbRzusMYjGqbiUH17O+8Gml6gbliA='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12187,9 +12187,11 @@ self.onmessage = (event) => {
         const source = document.getElementById(scriptId).textContent;
         const blob = new Blob([source], { type: "text/javascript" });
         const workerUrl = URL.createObjectURL(blob);
-        const worker = new Worker(workerUrl);
-        URL.revokeObjectURL(workerUrl);
-        return worker;
+        try {
+          return new Worker(workerUrl);
+        } finally {
+          URL.revokeObjectURL(workerUrl);
+        }
       }
 
       function createCsvWorker() {
@@ -12587,12 +12589,7 @@ self.onmessage = (event) => {
           data.workerError = new Error(message);
           worker.terminate();
           rejectLargeDataRequests(data, data.workerError);
-          for (const [columnKey, token] of state.columnValueTokens) {
-            failIndexedQueryRequest("unique-values", token, message, Number(columnKey));
-          }
-          for (const [columnKey, token] of state.columnProfileTokens) {
-            failIndexedQueryRequest("column-profile", token, message, Number(columnKey));
-          }
+          failPendingColumnScans(message);
           els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
         };
         worker.onerror = (event) => {
@@ -13987,6 +13984,15 @@ self.onmessage = (event) => {
         return applyColumnValueReply(message, columnFilterMenu.onValuesReply) || applyColumnProfileReply(message);
       }
 
+      function failPendingColumnScans(message) {
+        for (const [columnKey, token] of state.columnValueTokens) {
+          applyColumnScanReply({ type: "unique-values-error", token, columnIndex: Number(columnKey), message });
+        }
+        for (const [columnKey, token] of state.columnProfileTokens) {
+          applyColumnScanReply({ type: "column-profile-error", token, columnIndex: Number(columnKey), message });
+        }
+      }
+
       function failIndexedQueryRequest(kind, token, message, columnIndex) {
         if (kind === "query") {
           if (token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message}`;
@@ -14008,7 +14014,20 @@ self.onmessage = (event) => {
       function seedQueryWorker() {
         terminateQueryWorker();
         if (!state.rows.length) return;
-        const worker = createQueryWorker();
+        let worker = null;
+        const useInMemoryQuery = (message) => {
+          if (worker !== state.queryWorker) return;
+          terminateQueryWorker();
+          failPendingColumnScans(message);
+          els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
+          recomputeView();
+        };
+        try {
+          worker = createQueryWorker();
+        } catch (error) {
+          useInMemoryQuery(error.message);
+          return;
+        }
         const version = state.queryRowsVersion + 1;
         state.queryRowsVersion = version;
         state.queryWorker = worker;
@@ -14038,13 +14057,22 @@ self.onmessage = (event) => {
           }
           applyColumnScanReply(message);
         };
-        worker.postMessage({
-          kind: "set-data",
-          version,
-          chunks: state.rowChunks,
-          rowCount: state.rows.length,
-          chunkSize: ROW_CHUNK_SIZE,
-        });
+        worker.onerror = (event) => {
+          event.preventDefault?.();
+          useInMemoryQuery(event.message || "后台计算意外结束");
+        };
+        worker.onmessageerror = () => useInMemoryQuery("Worker 返回的数据无法读取");
+        try {
+          worker.postMessage({
+            kind: "set-data",
+            version,
+            chunks: state.rowChunks,
+            rowCount: state.rows.length,
+            chunkSize: ROW_CHUNK_SIZE,
+          });
+        } catch (error) {
+          useInMemoryQuery(error.message);
+        }
       }
 
       function startDatasetView() {

@@ -356,9 +356,11 @@ function createInlineWorker(scriptId) {
   const source = document.getElementById(scriptId).textContent;
   const blob = new Blob([source], { type: "text/javascript" });
   const workerUrl = URL.createObjectURL(blob);
-  const worker = new Worker(workerUrl);
-  URL.revokeObjectURL(workerUrl);
-  return worker;
+  try {
+    return new Worker(workerUrl);
+  } finally {
+    URL.revokeObjectURL(workerUrl);
+  }
 }
 
 function createCsvWorker() {

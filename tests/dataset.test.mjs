@@ -3,17 +3,19 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const app = ["shared/issues", "app/state", "app/row-store", "app/visible-rows", "app/view-query", "app/columns", "app/dataset"]
+const app = ["shared/issues", "shared/filters", "app/state", "app/row-store", "app/visible-rows", "app/filtering", "app/profile", "app/view-query", "app/columns", "app/dataset"]
   .map((name) => readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8")).join("\n\n");
 
 function createWorkspace() {
+  const replies = [];
   const context = vm.createContext({
     document: {
       getElementById: () => ({ style: {}, classList: { remove() {}, toggle() {}, contains: () => false }, appendChild() {} }),
       createElement: () => ({}),
     },
     window: { matchMedia: () => ({ matches: false }) },
-    columnFilterMenu: { close() {} },
+    columnFilterMenu: { close() {}, onValuesReply(...args) { replies.push(args); } },
+    canRunLargeExpensiveOperation: () => true,
     getDatasetRecoveryKey: (file) => file?.name || "",
     formatBytes: String,
   });
@@ -24,7 +26,7 @@ function createWorkspace() {
     "renderColumnOverview", "renderFilteredRowStats", "renderGrid", "renderDetail", "checkForRecoveryDraft",
     "updateClipboardImportButton", "setProgress",
   ]) context[name] = () => {};
-  return { context, ...vm.runInContext("({ state, els, visibleRows })", context) };
+  return { context, replies, ...vm.runInContext("({ state, els, visibleRows })", context) };
 }
 
 test("an empty sheet replaces the old visible rows and selection without waiting for a worker", () => {
@@ -41,4 +43,68 @@ test("an empty sheet replaces the old visible rows and selection without waiting
   assert.equal(els.rightStatus.textContent, "0 / 0 行 · 1 列");
   assert.ok(terminated);
   assert.ok(els.exportMenuButton.disabled);
+});
+
+function prepareQuery(workspace) {
+  const { state, els } = workspace;
+  state.rows = [["discard"], ["keep"]];
+  state.headers = ["Name"];
+  els.searchInput.value = "keep";
+  els.searchColumnSelect.value = "0";
+  els.matchedOnlyInput.checked = true;
+}
+
+test("a query worker startup failure falls back to the existing in-memory query", () => {
+  const workspace = createWorkspace();
+  const { context, els, state, visibleRows } = workspace;
+  prepareQuery(workspace);
+  context.createQueryWorker = () => { throw new Error("worker cannot start"); };
+  context.startDatasetView();
+  assert.deepEqual([...visibleRows], [1]);
+  assert.equal(state.queryWorker, null);
+  assert.match(els.leftStatus.textContent, /worker cannot start/);
+});
+
+test("a failed inline worker construction releases the object URL", () => {
+  const { context } = createWorkspace();
+  const revoked = [];
+  context.Blob = Blob;
+  context.URL = {
+    createObjectURL: () => "blob:test-worker",
+    revokeObjectURL: (url) => revoked.push(url),
+  };
+  context.Worker = class {
+    constructor() { throw new Error("worker cannot start"); }
+  };
+  assert.throws(() => context.createQueryWorker(), /worker cannot start/);
+  assert.deepEqual(revoked, ["blob:test-worker"]);
+});
+
+test("a stopped ordinary query worker releases column scans and ignores late results", () => {
+  const workspace = createWorkspace();
+  const { context, els, state, visibleRows, replies } = workspace;
+  prepareQuery(workspace);
+  const worker = {
+    postMessage() {},
+    terminate() { this.stopped = true; },
+  };
+  context.createQueryWorker = () => worker;
+  context.startDatasetView();
+  worker.onmessage({ data: { version: state.queryRowsVersion, type: "ready" } });
+  context.requestColumnUniqueValues(0);
+  context.requestColumnProfile(0);
+  assert.equal(state.columnValuePending.size, 1);
+  assert.equal(state.columnProfilePending.size, 1);
+  worker.onerror({ message: "worker stopped" });
+  assert.equal(state.columnValuePending.size, 0);
+  assert.equal(state.columnProfilePending.size, 0);
+  assert.deepEqual(replies, [[0, "worker stopped"]]);
+  assert.deepEqual([...visibleRows], [1]);
+  assert.equal(state.queryWorker, null);
+  assert.ok(worker.stopped);
+  assert.match(els.leftStatus.textContent, /worker stopped/);
+  worker.onmessage({ data: { version: state.queryRowsVersion, token: state.queryToken, type: "query-complete", result: {
+    viewIndices: [0], matchedRows: [],
+  } } });
+  assert.deepEqual([...visibleRows], [1]);
 });
