@@ -155,16 +155,18 @@ function getViewQueryRequest() {
 }
 
 function patchQueryWorkerCells(changes) {
+  const indexed = isLargeDataMode();
   const normalized = (changes || [])
     .filter((change) => Number.isInteger(change.rowIndex) && Number.isInteger(change.columnIndex))
     .map((change) => ({
       rowIndex: change.rowIndex,
       columnIndex: change.columnIndex,
       value: getDataCellValue(change.rowIndex, change.columnIndex) ?? "",
+      ...(indexed && getCellDerivedOverride(change.rowIndex, change.columnIndex) === false ? { followSource: true } : {}),
     }));
   if (!normalized.length) return;
   state.queryToken += 1;
-  if (isLargeDataMode()) {
+  if (indexed) {
     runLargeDataMutation("patch-cells", { changes: normalized }).catch((error) => {
       els.leftStatus.textContent = `保存大文件编辑失败：${error.message}`;
     });

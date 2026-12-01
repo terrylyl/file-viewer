@@ -186,6 +186,20 @@ test("indexed derived columns share exact values and bounded previews through ne
   } });
   await context.self.onmessage({ data: { kind: "get-cell", token: 8, rowIndex: 0, columnIndex: 5 } });
   assert.equal(messages.at(-1).cell.value, prefix + "edited\n```");
+
+  await context.self.onmessage({ data: { kind: "transform-columns", token: 9, operation: { type: "delete-column", columnIndex: 2 } } });
+  assert.match(messages.at(-1).message, /仍有派生列引用/);
+  await context.self.onmessage({ data: { kind: "patch-cells", token: 10, changes: [
+    { rowIndex: 0, columnIndex: 2, value: "override" },
+    { rowIndex: 0, columnIndex: 1, value: "new source" },
+  ] } });
+  await context.self.onmessage({ data: { kind: "get-cell", token: 11, rowIndex: 0, columnIndex: 5 } });
+  assert.equal(messages.at(-1).cell.value, prefix + "override\n```");
+  await context.self.onmessage({ data: { kind: "patch-cells", token: 12, changes: [
+    { rowIndex: 0, columnIndex: 2, followSource: true },
+  ] } });
+  await context.self.onmessage({ data: { kind: "get-cell", token: 13, rowIndex: 0, columnIndex: 5 } });
+  assert.equal(messages.at(-1).cell.value, prefix + "new source\n```");
 });
 
 test("large data worker uses the tolerant CSV parser across stream chunk boundaries", async () => {

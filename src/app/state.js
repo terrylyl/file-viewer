@@ -291,7 +291,7 @@ const state = {
   columnProfileTokenCounter: 0,
   detailMode: "cell",
   profileColumnIndex: -1,
-  customColumns: new Set(),
+  customColumns: new Map(),
   concatenateColumnItems: [],
   concatenateSchemes: [],
   concatenateDragIndex: -1,

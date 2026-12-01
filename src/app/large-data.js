@@ -59,8 +59,12 @@ function cacheLargeFullRow(rowIndex, row) {
   }
 }
 
-function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value) {
+function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value, followSource = false) {
   if (!isLargeDataMode()) return;
+  if (followSource) {
+    state.largeData.editedValues.delete(getCellKey(rowIndex, columnIndex));
+    return;
+  }
   state.largeData.editedValues.set(getCellKey(rowIndex, columnIndex), String(value ?? ""));
   const preview = state.largeData.previewCache.get(rowIndex);
   if (preview) {
@@ -70,6 +74,38 @@ function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value) {
   cacheLargeCell({ rowIndex, columnIndex, value });
 }
 
+function invalidateLargePendingReads(data) {
+  data.readRevision += 1;
+  data.pendingPreviewRows = new Set();
+  data.pendingCellKeys = new Map();
+}
+
+function invalidateLargeDerivedCells(cells) {
+  const data = state.largeData;
+  invalidateLargePendingReads(data);
+  for (const { rowIndex, columnIndex } of cells) {
+    const row = data.rowCache.get(rowIndex);
+    if (row && data.rowCache.delete(rowIndex)) data.rowCacheBytes -= estimateLargeRowBytes(row);
+    const preview = data.previewCache.get(rowIndex);
+    if (preview && data.previewCache.delete(rowIndex)) data.previewCacheBytes -= preview.bytes;
+    const key = getCellKey(rowIndex, columnIndex);
+    const cell = data.cellCache.get(key);
+    if (cell && data.cellCache.delete(key)) data.cellCacheBytes -= cell.bytes;
+  }
+}
+
+function resetLargeColumnCaches(removedColumnIndex = null) {
+  const data = state.largeData;
+  invalidateLargePendingReads(data);
+  data.rowCache.clear();
+  data.previewCache.clear();
+  data.cellCache.clear();
+  data.rowCacheBytes = 0;
+  data.previewCacheBytes = 0;
+  data.cellCacheBytes = 0;
+  if (removedColumnIndex !== null) data.editedValues = reindexCellKeyMap(data.editedValues, removedColumnIndex);
+}
+
 function canRunLargeExpensiveOperation() {
   return !isLargeDataMode() || Number(state.file?.size || 0) <= LARGE_EXPENSIVE_OPERATION_MAX_BYTES;
 }
@@ -77,6 +113,12 @@ function canRunLargeExpensiveOperation() {
 function requestLargeData(kind, payload) {
   const data = state.largeData;
   if (data.workerError) return Promise.reject(data.workerError);
+  if (data.pendingMutation && kind.startsWith("get-")) {
+    return data.pendingMutation.then(() => {
+      if (data !== state.largeData) throw new Error("数据集已更换");
+      return requestLargeData(kind, payload);
+    });
+  }
   const token = ++data.nextRequestToken;
   return new Promise((resolve, reject) => {
     data.pendingRequests.set(token, { resolve, reject });
@@ -92,19 +134,21 @@ function requestLargeData(kind, payload) {
 function requestLargePreviews(rowIndices) {
   if (!isLargeDataMode()) return Promise.resolve([]);
   const data = state.largeData;
+  const { readRevision, pendingPreviewRows } = data;
   const indices = [...new Set(rowIndices || [])].filter((rowIndex) =>
     Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length &&
       !data.previewCache.has(rowIndex) && !data.rowCache.has(rowIndex) &&
-      !data.pendingPreviewRows.has(rowIndex),
+      !pendingPreviewRows.has(rowIndex),
   );
   if (!indices.length) return Promise.resolve([]);
-  indices.forEach((rowIndex) => data.pendingPreviewRows.add(rowIndex));
+  indices.forEach((rowIndex) => pendingPreviewRows.add(rowIndex));
   return requestLargeData("get-previews", { indices })
     .then(({ rows }) => {
-      if (data === state.largeData) rows.forEach(cacheLargePreview);
+      if (data !== state.largeData || readRevision !== data.readRevision) return [];
+      rows.forEach(cacheLargePreview);
       return rows;
     })
-    .finally(() => indices.forEach((rowIndex) => data.pendingPreviewRows.delete(rowIndex)));
+    .finally(() => indices.forEach((rowIndex) => pendingPreviewRows.delete(rowIndex)));
 }
 
 function prefetchLargePreviews(rowIndices) {
@@ -121,18 +165,19 @@ function prefetchLargePreviews(rowIndices) {
 function requestLargeCell(rowIndex, columnIndex) {
   if (!isLargeDataMode()) return Promise.resolve(null);
   const data = state.largeData;
+  const { readRevision, pendingCellKeys } = data;
   const key = getCellKey(rowIndex, columnIndex);
   const cachedValue = getDataCellValue(rowIndex, columnIndex);
   if (cachedValue !== undefined) return Promise.resolve({ rowIndex, columnIndex, value: cachedValue });
-  const pending = data.pendingCellKeys.get(key);
+  const pending = pendingCellKeys.get(key);
   if (pending) return pending;
   const promise = requestLargeData("get-cell", { rowIndex, columnIndex })
     .then(({ cell }) => {
-      if (cell && data === state.largeData) cacheLargeCell(cell);
+      if (cell && data === state.largeData && readRevision === data.readRevision) cacheLargeCell(cell);
       return cell;
     })
-    .finally(() => data.pendingCellKeys.delete(key));
-  data.pendingCellKeys.set(key, promise);
+    .finally(() => pendingCellKeys.delete(key));
+  pendingCellKeys.set(key, promise);
   return promise;
 }
 
@@ -151,12 +196,14 @@ function prefetchLargeCell(rowIndex, columnIndex, options = {}) {
 function requestLargeRows(rowIndices, options = {}) {
   if (!isLargeDataMode()) return Promise.resolve((rowIndices || []).map((rowIndex) => getDataRow(rowIndex)));
   const data = state.largeData;
+  const { readRevision } = data;
   const indices = [...new Set(rowIndices || [])].filter((rowIndex) =>
     Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length,
   );
   if (!indices.length) return Promise.resolve([]);
   return requestLargeData("get-rows", { indices }).then(({ rows }) => {
-    if (options.cache === true && data === state.largeData) {
+    if (options.cache === true) {
+      if (data !== state.largeData || readRevision !== data.readRevision) return [];
       rows.forEach(({ rowIndex, row }) => cacheLargeFullRow(rowIndex, row));
     }
     return rows;
@@ -198,6 +245,8 @@ function initializeLargeDataWorker(worker, result) {
     pendingCellKeys: new Map(),
     editedValues: new Map(),
     nextRequestToken: 0,
+    readRevision: 0,
+    pendingMutation: null,
     workerError: null,
   };
   state.rows = createLargeRows(result.rowCount || 0);
@@ -259,10 +308,14 @@ function endLargeDataSession() {
 
 async function runLargeDataMutation(kind, payload) {
   const data = state.largeData;
+  const pending = requestLargeData(kind, payload);
+  data.pendingMutation = pending;
   try {
-    await requestLargeData(kind, payload);
+    await pending;
   } catch (error) {
     if (data === state.largeData) throw error;
+  } finally {
+    if (data.pendingMutation === pending) data.pendingMutation = null;
   }
   return data === state.largeData;
 }

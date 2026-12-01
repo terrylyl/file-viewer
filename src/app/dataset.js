@@ -108,7 +108,7 @@ function setDataset(result) {
   clearAllColumnFilters();
   invalidateColumnValueCache();
   invalidateColumnProfileCache();
-  state.customColumns = new Set();
+  state.customColumns = new Map();
   state.concatenateColumnItems = [];
   state.concatenateDragIndex = -1;
   state.dragColumn = null;

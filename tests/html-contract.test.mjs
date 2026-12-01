@@ -659,8 +659,8 @@ test("table query recomputation can run in a dedicated worker", () => {
   assert.match(html, /if \(runQueryInWorker\(request\)\) return;/, "recomputeView should prefer the worker path");
   assert.match(html, /function computeViewSync\(request = getViewQueryRequest\(\)\)/, "missing main-thread query fallback");
   assert.match(html, /function runQuery\(request\) \{\s*return runViewQuery\(/, "the query worker should run the same view query as the main-thread fallback");
-  assert.match(html, /patchQueryWorkerCells\(changes\)/, "batch cell edits should patch worker data");
-  assert.match(html, /patchQueryWorkerCells\(\[\{ rowIndex, columnIndex \}\]\)/, "single cell edits should patch worker data");
+  assert.match(html, /patchQueryWorkerCells\(workerChanges\)/, "batch edits should patch worker data including recalculated cells");
+  assert.match(html, /refreshAfterCellValueBatchChange\(\[\{ rowIndex, columnIndex \}\]\)/, "single edits should use the same batch refresh path");
 });
 
 test("table rows are stored behind a chunked array facade", () => {
@@ -838,7 +838,7 @@ test("cell details allow editing the selected cell", () => {
   assert.match(html, /function redoLastAction\(/, "missing redo action");
   assert.match(html, /function setManualHighlight\(/, "missing manual highlight writer");
   assert.match(html, /function getManualHighlightClass\(/, "missing manual highlight renderer helper");
-  assert.match(html, /if \(row\) row\[columnIndex\] = nextValue;/, "cell writer should update row data without assuming the row is cached");
+  assert.match(html, /if \(row\) row\[columnIndex\] = nextDerivedOverride === false/, "cell writer should update row data without assuming the row is cached");
   assert.match(html, /state\.cellMeta\.delete\(`\$\{rowIndex\}:\$\{columnIndex\}`\)/, "editing should clear stale Excel metadata");
   assert.match(html, /invalidateColumnValueCache\(columnIndex\)/, "editing should invalidate the edited column cache");
   assert.match(html, /refreshIssuesAfterCellEdits\(new Set\(\[rowIndex\]\)\)/, "editing should refresh issues for the edited row");

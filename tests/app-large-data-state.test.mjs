@@ -13,7 +13,7 @@ function extractFunctions(path, names) {
   }).join("\n\n");
 }
 
-function createLargeDataApp() {
+function createLargeDataApp({ realEditRefresh = false } = {}) {
   const posted = [];
   const calls = [];
   const storage = new Map();
@@ -52,7 +52,7 @@ function createLargeDataApp() {
       selected: { rowIndex: 0, columnIndex: 1 },
       visibleColumns: [true, true],
       columnOrder: [0, 1],
-      customColumns: new Set([1]),
+      customColumns: new Map([[1, { type: "add-derived", mode: "empty" }]]),
       editedCells: new Map(),
       cellVersions: new Map(),
       cellMeta: new Map(),
@@ -80,6 +80,7 @@ function createLargeDataApp() {
     extractFunctions("../src/app/state.js", ["isCurrentLoad"]),
     extractFunctions("../src/app/dataset.js", ["beginLoad"]),
     readFileSync(new URL("../src/shared/cell-preview.js", import.meta.url), "utf8"),
+    readFileSync(new URL("../src/shared/custom-columns.js", import.meta.url), "utf8"),
     ...["row-store", "large-data", "visible-rows", "table", "editing", "recovery-draft", "clipboard", "filtering", "view-query", "profile"].map((name) =>
       readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),
   ].join("\n\n"), context);
@@ -88,7 +89,13 @@ function createLargeDataApp() {
     "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "renderColumnProfileError", "setProgress",
     "syncEditSummary", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
     "resetXlsxConversionOffer",
-  ]) context[name] = stub(name);
+  ]) {
+    if (realEditRefresh && name === "refreshAfterCellValueBatchChange") continue;
+    context[name] = stub(name);
+  }
+  if (realEditRefresh) {
+    for (const name of ["recomputeView", "updateFileStats", "renderModal"]) context[name] = stub(name);
+  }
   const visibleRows = vm.runInContext("visibleRows", context);
   visibleRows.replace([0, 1, 2], true);
   context.initializeLargeDataWorker(worker, { rowCount: 3 });
@@ -457,6 +464,31 @@ test("ordinary-file paste remains synchronous and undoable", () => {
   context.undoLastAction();
   assert.equal(state.rows[0][1], "1");
   assert.equal(state.rows[1][1], "2");
+});
+
+test("ordinary derived columns follow chained source edits and resume after undoing a direct override", () => {
+  const { context, state } = createLargeDataApp({ realEditRefresh: true });
+  state.largeData = null;
+  state.largeDataWorker = null;
+  state.headers = ["source", "copy", "nested"];
+  state.rows = [["old", "old", "old"]];
+  state.customColumns = new Map([1, 2].map((index) => [index, {
+    type: "add-derived", mode: "copy", sourceColumnIndex: index - 1,
+  }]));
+
+  context.setCellValue(0, 0, "source edited");
+  context.refreshAfterCellValueBatchChange([{ rowIndex: 0, columnIndex: 0 }]);
+  assert.deepEqual(state.rows[0], Array(3).fill("source edited"));
+  assert.equal(state.editedCells.size, 1, "recalculation is not a manual edit");
+
+  context.setCellValue(0, 1, "override");
+  context.refreshAfterCellValueBatchChange([{ rowIndex: 0, columnIndex: 1 }]);
+  assert.deepEqual(state.rows[0], ["source edited", "override", "override"]);
+  context.undoLastAction();
+  assert.deepEqual(state.rows[0], Array(3).fill("source edited"));
+  assert.equal(context.getCellDerivedOverride(0, 1), false);
+  context.redoLastAction();
+  assert.deepEqual(state.rows[0], ["source edited", "override", "override"]);
 });
 
 test("a cancelled unique-value scan releases the column so it can be requested again", () => {

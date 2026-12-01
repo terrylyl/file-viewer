@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-cGQjPWEgASvo7xBXsVlliehkzSH+mTqYIxcV9wGBG+U='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-+B+OMucVsSjOuGegESLmdVFnMhasR1JC23YOZDYw2uc='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -7361,6 +7361,40 @@ function evaluateCustomColumn(definition, rowIndex, getValue) {
   return "";
 }
 
+function getCustomColumnSources(definition) {
+  if (definition?.type === "add-concatenated") return definition.items.map(({ columnIndex }) => columnIndex);
+  if (definition?.type === "add-derived" && definition.mode === "copy" && definition.sourceColumnIndex >= 0) {
+    return [definition.sourceColumnIndex];
+  }
+  return [];
+}
+
+function getDependentCustomColumns(definitions, sourceColumns) {
+  // 列只能引用先于它创建的列。登记和删除后仍按列号顺序迭代。
+  const affected = new Set(sourceColumns);
+  const dependent = [];
+  for (const [columnIndex, definition] of definitions) {
+    if (!getCustomColumnSources(definition).some((source) => affected.has(source))) continue;
+    affected.add(columnIndex);
+    dependent.push(columnIndex);
+  }
+  return dependent;
+}
+
+function reindexCustomColumns(definitions, removedColumnIndex) {
+  const next = new Map();
+  const reindex = (index) => index > removedColumnIndex ? index - 1 : index;
+  for (const [columnIndex, definition] of definitions) {
+    if (columnIndex === removedColumnIndex) continue;
+    if (getCustomColumnSources(definition).includes(removedColumnIndex)) throw new Error("该列仍有派生列引用");
+    const updated = definition.type === "add-concatenated"
+      ? { ...definition, items: definition.items.map((item) => ({ ...item, columnIndex: reindex(item.columnIndex) })) }
+      : { ...definition, sourceColumnIndex: reindex(definition.sourceColumnIndex) };
+    next.set(reindex(columnIndex), updated);
+  }
+  return next;
+}
+
 const CELL_PREVIEW_LIMIT = 500;
 // 索引 Worker 多返回一个字符，让网格区分恰好到达上限和已被截断的文本。
 const CELL_PREVIEW_SAMPLE_CHARS = CELL_PREVIEW_LIMIT + 1;
@@ -9395,28 +9429,20 @@ async function runQuery(request, token) {
 }
 
 async function patchCells(changes) {
+  const touchedColumns = new Set();
   for (const change of changes || []) {
     if (!Number.isInteger(change.rowIndex) || !Number.isInteger(change.columnIndex) || change.rowIndex < 0 || change.rowIndex >= rowCount) continue;
-    cellOverrides.set(getOverrideKey(change.rowIndex, change.columnIndex), String(change.value ?? ""));
-    duplicateValueCache.delete(change.columnIndex);
+    const key = getOverrideKey(change.rowIndex, change.columnIndex);
+    if (change.followSource) cellOverrides.delete(key);
+    else cellOverrides.set(key, String(change.value ?? ""));
+    touchedColumns.add(change.columnIndex);
   }
+  for (const columnIndex of getDependentCustomColumns(virtualColumns, touchedColumns)) touchedColumns.add(columnIndex);
+  for (const columnIndex of touchedColumns) duplicateValueCache.delete(columnIndex);
 }
 
 function reindexVirtualColumnsAfterDelete(removedColumnIndex) {
-  const next = new Map();
-  for (const [columnIndex, definition] of virtualColumns) {
-    if (columnIndex === removedColumnIndex) continue;
-    const nextDefinition = { ...definition };
-    if (Number(nextDefinition.sourceColumnIndex) > removedColumnIndex) nextDefinition.sourceColumnIndex -= 1;
-    if (Array.isArray(nextDefinition.items)) {
-      nextDefinition.items = nextDefinition.items.map((item) => ({
-        ...item,
-        columnIndex: Number(item.columnIndex) > removedColumnIndex ? Number(item.columnIndex) - 1 : Number(item.columnIndex),
-      }));
-    }
-    next.set(columnIndex > removedColumnIndex ? columnIndex - 1 : columnIndex, nextDefinition);
-  }
-  virtualColumns = next;
+  virtualColumns = reindexCustomColumns(virtualColumns, removedColumnIndex);
   const nextOverrides = new Map();
   for (const [key, value] of cellOverrides) {
     const [rowIndex, columnIndex] = key.split(":").map(Number);
@@ -11703,6 +11729,40 @@ self.onmessage = (event) => {
         return "";
       }
 
+      function getCustomColumnSources(definition) {
+        if (definition?.type === "add-concatenated") return definition.items.map(({ columnIndex }) => columnIndex);
+        if (definition?.type === "add-derived" && definition.mode === "copy" && definition.sourceColumnIndex >= 0) {
+          return [definition.sourceColumnIndex];
+        }
+        return [];
+      }
+
+      function getDependentCustomColumns(definitions, sourceColumns) {
+        // 列只能引用先于它创建的列。登记和删除后仍按列号顺序迭代。
+        const affected = new Set(sourceColumns);
+        const dependent = [];
+        for (const [columnIndex, definition] of definitions) {
+          if (!getCustomColumnSources(definition).some((source) => affected.has(source))) continue;
+          affected.add(columnIndex);
+          dependent.push(columnIndex);
+        }
+        return dependent;
+      }
+
+      function reindexCustomColumns(definitions, removedColumnIndex) {
+        const next = new Map();
+        const reindex = (index) => index > removedColumnIndex ? index - 1 : index;
+        for (const [columnIndex, definition] of definitions) {
+          if (columnIndex === removedColumnIndex) continue;
+          if (getCustomColumnSources(definition).includes(removedColumnIndex)) throw new Error("该列仍有派生列引用");
+          const updated = definition.type === "add-concatenated"
+            ? { ...definition, items: definition.items.map((item) => ({ ...item, columnIndex: reindex(item.columnIndex) })) }
+            : { ...definition, sourceColumnIndex: reindex(definition.sourceColumnIndex) };
+          next.set(reindex(columnIndex), updated);
+        }
+        return next;
+      }
+
       const CELL_PREVIEW_LIMIT = 500;
       // 索引 Worker 多返回一个字符，让网格区分恰好到达上限和已被截断的文本。
       const CELL_PREVIEW_SAMPLE_CHARS = CELL_PREVIEW_LIMIT + 1;
@@ -12000,7 +12060,7 @@ self.onmessage = (event) => {
         columnProfileTokenCounter: 0,
         detailMode: "cell",
         profileColumnIndex: -1,
-        customColumns: new Set(),
+        customColumns: new Map(),
         concatenateColumnItems: [],
         concatenateSchemes: [],
         concatenateDragIndex: -1,
@@ -12280,8 +12340,12 @@ self.onmessage = (event) => {
         }
       }
 
-      function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value) {
+      function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value, followSource = false) {
         if (!isLargeDataMode()) return;
+        if (followSource) {
+          state.largeData.editedValues.delete(getCellKey(rowIndex, columnIndex));
+          return;
+        }
         state.largeData.editedValues.set(getCellKey(rowIndex, columnIndex), String(value ?? ""));
         const preview = state.largeData.previewCache.get(rowIndex);
         if (preview) {
@@ -12291,6 +12355,38 @@ self.onmessage = (event) => {
         cacheLargeCell({ rowIndex, columnIndex, value });
       }
 
+      function invalidateLargePendingReads(data) {
+        data.readRevision += 1;
+        data.pendingPreviewRows = new Set();
+        data.pendingCellKeys = new Map();
+      }
+
+      function invalidateLargeDerivedCells(cells) {
+        const data = state.largeData;
+        invalidateLargePendingReads(data);
+        for (const { rowIndex, columnIndex } of cells) {
+          const row = data.rowCache.get(rowIndex);
+          if (row && data.rowCache.delete(rowIndex)) data.rowCacheBytes -= estimateLargeRowBytes(row);
+          const preview = data.previewCache.get(rowIndex);
+          if (preview && data.previewCache.delete(rowIndex)) data.previewCacheBytes -= preview.bytes;
+          const key = getCellKey(rowIndex, columnIndex);
+          const cell = data.cellCache.get(key);
+          if (cell && data.cellCache.delete(key)) data.cellCacheBytes -= cell.bytes;
+        }
+      }
+
+      function resetLargeColumnCaches(removedColumnIndex = null) {
+        const data = state.largeData;
+        invalidateLargePendingReads(data);
+        data.rowCache.clear();
+        data.previewCache.clear();
+        data.cellCache.clear();
+        data.rowCacheBytes = 0;
+        data.previewCacheBytes = 0;
+        data.cellCacheBytes = 0;
+        if (removedColumnIndex !== null) data.editedValues = reindexCellKeyMap(data.editedValues, removedColumnIndex);
+      }
+
       function canRunLargeExpensiveOperation() {
         return !isLargeDataMode() || Number(state.file?.size || 0) <= LARGE_EXPENSIVE_OPERATION_MAX_BYTES;
       }
@@ -12298,6 +12394,12 @@ self.onmessage = (event) => {
       function requestLargeData(kind, payload) {
         const data = state.largeData;
         if (data.workerError) return Promise.reject(data.workerError);
+        if (data.pendingMutation && kind.startsWith("get-")) {
+          return data.pendingMutation.then(() => {
+            if (data !== state.largeData) throw new Error("数据集已更换");
+            return requestLargeData(kind, payload);
+          });
+        }
         const token = ++data.nextRequestToken;
         return new Promise((resolve, reject) => {
           data.pendingRequests.set(token, { resolve, reject });
@@ -12313,19 +12415,21 @@ self.onmessage = (event) => {
       function requestLargePreviews(rowIndices) {
         if (!isLargeDataMode()) return Promise.resolve([]);
         const data = state.largeData;
+        const { readRevision, pendingPreviewRows } = data;
         const indices = [...new Set(rowIndices || [])].filter((rowIndex) =>
           Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length &&
             !data.previewCache.has(rowIndex) && !data.rowCache.has(rowIndex) &&
-            !data.pendingPreviewRows.has(rowIndex),
+            !pendingPreviewRows.has(rowIndex),
         );
         if (!indices.length) return Promise.resolve([]);
-        indices.forEach((rowIndex) => data.pendingPreviewRows.add(rowIndex));
+        indices.forEach((rowIndex) => pendingPreviewRows.add(rowIndex));
         return requestLargeData("get-previews", { indices })
           .then(({ rows }) => {
-            if (data === state.largeData) rows.forEach(cacheLargePreview);
+            if (data !== state.largeData || readRevision !== data.readRevision) return [];
+            rows.forEach(cacheLargePreview);
             return rows;
           })
-          .finally(() => indices.forEach((rowIndex) => data.pendingPreviewRows.delete(rowIndex)));
+          .finally(() => indices.forEach((rowIndex) => pendingPreviewRows.delete(rowIndex)));
       }
 
       function prefetchLargePreviews(rowIndices) {
@@ -12342,18 +12446,19 @@ self.onmessage = (event) => {
       function requestLargeCell(rowIndex, columnIndex) {
         if (!isLargeDataMode()) return Promise.resolve(null);
         const data = state.largeData;
+        const { readRevision, pendingCellKeys } = data;
         const key = getCellKey(rowIndex, columnIndex);
         const cachedValue = getDataCellValue(rowIndex, columnIndex);
         if (cachedValue !== undefined) return Promise.resolve({ rowIndex, columnIndex, value: cachedValue });
-        const pending = data.pendingCellKeys.get(key);
+        const pending = pendingCellKeys.get(key);
         if (pending) return pending;
         const promise = requestLargeData("get-cell", { rowIndex, columnIndex })
           .then(({ cell }) => {
-            if (cell && data === state.largeData) cacheLargeCell(cell);
+            if (cell && data === state.largeData && readRevision === data.readRevision) cacheLargeCell(cell);
             return cell;
           })
-          .finally(() => data.pendingCellKeys.delete(key));
-        data.pendingCellKeys.set(key, promise);
+          .finally(() => pendingCellKeys.delete(key));
+        pendingCellKeys.set(key, promise);
         return promise;
       }
 
@@ -12372,12 +12477,14 @@ self.onmessage = (event) => {
       function requestLargeRows(rowIndices, options = {}) {
         if (!isLargeDataMode()) return Promise.resolve((rowIndices || []).map((rowIndex) => getDataRow(rowIndex)));
         const data = state.largeData;
+        const { readRevision } = data;
         const indices = [...new Set(rowIndices || [])].filter((rowIndex) =>
           Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length,
         );
         if (!indices.length) return Promise.resolve([]);
         return requestLargeData("get-rows", { indices }).then(({ rows }) => {
-          if (options.cache === true && data === state.largeData) {
+          if (options.cache === true) {
+            if (data !== state.largeData || readRevision !== data.readRevision) return [];
             rows.forEach(({ rowIndex, row }) => cacheLargeFullRow(rowIndex, row));
           }
           return rows;
@@ -12419,6 +12526,8 @@ self.onmessage = (event) => {
           pendingCellKeys: new Map(),
           editedValues: new Map(),
           nextRequestToken: 0,
+          readRevision: 0,
+          pendingMutation: null,
           workerError: null,
         };
         state.rows = createLargeRows(result.rowCount || 0);
@@ -12480,10 +12589,14 @@ self.onmessage = (event) => {
 
       async function runLargeDataMutation(kind, payload) {
         const data = state.largeData;
+        const pending = requestLargeData(kind, payload);
+        data.pendingMutation = pending;
         try {
-          await requestLargeData(kind, payload);
+          await pending;
         } catch (error) {
           if (data === state.largeData) throw error;
+        } finally {
+          if (data.pendingMutation === pending) data.pendingMutation = null;
         }
         return data === state.largeData;
       }
@@ -13985,16 +14098,18 @@ self.onmessage = (event) => {
       }
 
       function patchQueryWorkerCells(changes) {
+        const indexed = isLargeDataMode();
         const normalized = (changes || [])
           .filter((change) => Number.isInteger(change.rowIndex) && Number.isInteger(change.columnIndex))
           .map((change) => ({
             rowIndex: change.rowIndex,
             columnIndex: change.columnIndex,
             value: getDataCellValue(change.rowIndex, change.columnIndex) ?? "",
+            ...(indexed && getCellDerivedOverride(change.rowIndex, change.columnIndex) === false ? { followSource: true } : {}),
           }));
         if (!normalized.length) return;
         state.queryToken += 1;
-        if (isLargeDataMode()) {
+        if (indexed) {
           runLargeDataMutation("patch-cells", { changes: normalized }).catch((error) => {
             els.leftStatus.textContent = `保存大文件编辑失败：${error.message}`;
           });
@@ -15502,6 +15617,11 @@ self.onmessage = (event) => {
           : values;
       }
 
+      function getCellDerivedOverride(rowIndex, columnIndex) {
+        if (!getCustomColumnSources(state.customColumns.get(columnIndex)).length) return undefined;
+        return state.editedCells.has(getCellKey(rowIndex, columnIndex));
+      }
+
       function setCellValue(rowIndex, columnIndex, value, options = {}) {
         if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
         const row = getDataRow(rowIndex);
@@ -15509,16 +15629,22 @@ self.onmessage = (event) => {
         const nextValue = String(value ?? "");
         // 批量预读可能淘汰缓存，写入和撤销历史共用预读时保留的真实原值。
         const currentValue = String(options.previousValue ?? getDataCellValue(rowIndex, columnIndex) ?? "");
-        if (currentValue === nextValue) return false;
+        const previousDerivedOverride = getCellDerivedOverride(rowIndex, columnIndex);
+        const nextDerivedOverride = previousDerivedOverride === undefined ? undefined : options.derivedOverride ?? true;
+        if (currentValue === nextValue && (options.derivedOverride === undefined || previousDerivedOverride === nextDerivedOverride)) return false;
         const key = getCellKey(rowIndex, columnIndex);
         const originalValue = state.editedCells.has(key)
           ? getEditedCellOriginalValue(rowIndex, columnIndex)
           : currentValue;
         // 大文件模式下编辑值归 largeData.editedValues 所有，整行缓存只是可能存在的展示副本。
-        if (row) row[columnIndex] = nextValue;
-        if (isLargeDataMode()) syncLargePreviewAfterCellChange(rowIndex, columnIndex, nextValue);
+        if (row) row[columnIndex] = nextDerivedOverride === false
+          ? evaluateCustomColumn(state.customColumns.get(columnIndex), rowIndex, (source) => row[source])
+          : nextValue;
+        if (isLargeDataMode()) syncLargePreviewAfterCellChange(rowIndex, columnIndex, nextValue, nextDerivedOverride === false);
         touchCellVersion(rowIndex, columnIndex);
-        syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue);
+        if (nextDerivedOverride === false) state.editedCells.delete(key);
+        else if (nextDerivedOverride === true) state.editedCells.set(key, originalValue);
+        else syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue);
         if (state.cellMeta?.size) state.cellMeta.delete(`${rowIndex}:${columnIndex}`);
         if (options.invalidateCache !== false) {
           invalidateColumnValueCache(columnIndex);
@@ -15532,6 +15658,8 @@ self.onmessage = (event) => {
             columnIndex,
             previousValue: currentValue,
             nextValue,
+            previousDerivedOverride,
+            nextDerivedOverride,
           });
         }
         scheduleRecoveryDraftSave();
@@ -15558,32 +15686,52 @@ self.onmessage = (event) => {
         }
         const touchedRows = new Set();
         const touchedColumns = new Set();
+        const changedColumnsByRow = new Map();
+        const workerChanges = [...changes];
+        const indexed = isLargeDataMode();
+        const derivedCellsToRefresh = [];
         for (const change of changes) {
           touchedRows.add(change.rowIndex);
           touchedColumns.add(change.columnIndex);
+          if (!state.customColumns.size) continue;
+          if (!changedColumnsByRow.has(change.rowIndex)) changedColumnsByRow.set(change.rowIndex, new Set());
+          changedColumnsByRow.get(change.rowIndex).add(change.columnIndex);
+          if (indexed && getCellDerivedOverride(change.rowIndex, change.columnIndex) === false) derivedCellsToRefresh.push(change);
         }
+        for (const [rowIndex, columns] of changedColumnsByRow) {
+          for (const columnIndex of getDependentCustomColumns(state.customColumns, columns)) {
+            if (getCellDerivedOverride(rowIndex, columnIndex)) continue;
+            touchedColumns.add(columnIndex);
+            if (!columns.has(columnIndex)) touchCellVersion(rowIndex, columnIndex);
+            if (indexed) derivedCellsToRefresh.push({ rowIndex, columnIndex });
+            else {
+              const row = getDataRow(rowIndex);
+              row[columnIndex] = evaluateCustomColumn(state.customColumns.get(columnIndex), rowIndex, (source) => row[source]);
+              if (!columns.has(columnIndex)) workerChanges.push({ rowIndex, columnIndex });
+            }
+          }
+        }
+        if (derivedCellsToRefresh.length) invalidateLargeDerivedCells(derivedCellsToRefresh);
         for (const columnIndex of touchedColumns) {
           invalidateColumnValueCache(columnIndex);
           invalidateColumnProfileCache(columnIndex);
         }
         refreshIssuesAfterCellEdits(touchedRows);
-        patchQueryWorkerCells(changes);
+        patchQueryWorkerCells(workerChanges);
         recomputeView();
         updateFileStats();
         renderDetail();
         renderModal();
         syncEditSummary();
         if (touchedColumns.has(columnFilterMenu.columnIndex)) columnFilterMenu.refresh();
+        if (indexed && derivedCellsToRefresh.length) {
+          if (state.selected) prefetchLargeCell(state.selected.rowIndex, state.selected.columnIndex);
+          if (state.modalCell) prefetchLargeCell(state.modalCell.rowIndex, state.modalCell.columnIndex);
+        }
       }
 
       function refreshAfterCellValueChange(rowIndex, columnIndex) {
-        patchQueryWorkerCells([{ rowIndex, columnIndex }]);
-        recomputeView();
-        updateFileStats();
-        renderDetail();
-        renderModal();
-        syncEditSummary();
-        if (columnFilterMenu.columnIndex === columnIndex) columnFilterMenu.refresh();
+        refreshAfterCellValueBatchChange([{ rowIndex, columnIndex }]);
       }
 
       function saveCellEdit() {
@@ -15729,7 +15877,9 @@ self.onmessage = (event) => {
         const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
         if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
         if (entry.type === "cell-value") {
-          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.previousValue, { recordHistory: false });
+          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.previousValue, {
+            recordHistory: false, derivedOverride: entry.previousDerivedOverride,
+          });
           refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
           els.leftStatus.textContent = changed
             ? `已撤回编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
@@ -15740,6 +15890,7 @@ self.onmessage = (event) => {
           for (const change of changes) {
             const changed = setCellValue(change.rowIndex, change.columnIndex, change.previousValue, {
               recordHistory: false,
+              derivedOverride: change.previousDerivedOverride,
               invalidateCache: false,
               refreshIssues: false,
             });
@@ -15768,7 +15919,9 @@ self.onmessage = (event) => {
         const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
         if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
         if (entry.type === "cell-value") {
-          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.nextValue, { recordHistory: false });
+          const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.nextValue, {
+            recordHistory: false, derivedOverride: entry.nextDerivedOverride,
+          });
           refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
           els.leftStatus.textContent = changed
             ? `已恢复编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
@@ -15779,6 +15932,7 @@ self.onmessage = (event) => {
           for (const change of changes) {
             const changed = setCellValue(change.rowIndex, change.columnIndex, change.nextValue, {
               recordHistory: false,
+              derivedOverride: change.nextDerivedOverride,
               invalidateCache: false,
               refreshIssues: false,
             });
@@ -16512,13 +16666,17 @@ self.onmessage = (event) => {
           const changes = [];
           cells.forEach(({ rowIndex, columnIndex, nextValue }, index) => {
             const previousValue = previousValues[index];
+            const previousDerivedOverride = getCellDerivedOverride(rowIndex, columnIndex);
             const changed = setCellValue(rowIndex, columnIndex, nextValue, {
               previousValue,
               recordHistory: false,
               invalidateCache: false,
               refreshIssues: false,
             });
-            if (changed) changes.push({ rowIndex, columnIndex, previousValue, nextValue });
+            if (changed) changes.push({
+              rowIndex, columnIndex, previousValue, nextValue, previousDerivedOverride,
+              nextDerivedOverride: getCellDerivedOverride(rowIndex, columnIndex),
+            });
           });
           selectCellRange(anchor.rowIndex, anchor.columnIndex, endRowIndex, endColumnIndex, { silent: true });
           if (changes.length) {
@@ -17790,12 +17948,13 @@ self.onmessage = (event) => {
         return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, String(header).length * 10 + 36)));
       }
 
-      function registerAppendedColumn(columnName) {
+      function registerAppendedColumn(columnName, definition) {
         const columnIndex = state.headers.length;
+        if (isLargeDataMode()) resetLargeColumnCaches();
         state.headers.push(columnName);
         state.originalHeaders.push(columnName);
         state.visibleColumns[columnIndex] = true;
-        state.customColumns.add(columnIndex);
+        state.customColumns.set(columnIndex, definition);
         state.columnOrder = state.columnOrder.length
           ? [...state.columnOrder, columnIndex]
           : state.headers.map((_, index) => index);
@@ -17848,7 +18007,7 @@ self.onmessage = (event) => {
             state.cellMeta = nextMeta;
           }
         }
-        registerAppendedColumn(columnName);
+        registerAppendedColumn(columnName, definition);
         closeAddColumnPopover();
         els.leftStatus.textContent = `已添加列：${columnName}`;
       }
@@ -17872,7 +18031,7 @@ self.onmessage = (event) => {
           });
         }
         saveConcatenateScheme({ name: columnName, items });
-        registerAppendedColumn(columnName);
+        registerAppendedColumn(columnName, definition);
         closeConcatenateColumnPopover();
         els.leftStatus.textContent = `已生成拼接列：${columnName}`;
       }
@@ -17899,6 +18058,12 @@ self.onmessage = (event) => {
       async function deleteCustomColumn(columnIndex) {
         if (!isCustomColumn(columnIndex)) return;
         const removedName = state.headers[columnIndex] || `Column ${columnIndex + 1}`;
+        const [dependentIndex] = getDependentCustomColumns(state.customColumns, [columnIndex]);
+        if (dependentIndex !== undefined) {
+          els.leftStatus.textContent = `无法删除「${removedName}」：派生列「${state.headers[dependentIndex]}」仍在使用它`;
+          showToast(els.leftStatus.textContent, { tone: "error" });
+          return;
+        }
         if (isLargeDataMode()) {
           els.leftStatus.textContent = `正在删除列：${removedName}`;
           const applied = await runLargeDataMutation("transform-columns", { operation: {
@@ -17907,6 +18072,7 @@ self.onmessage = (event) => {
             headers: state.headers.filter((_, index) => index !== columnIndex),
           } });
           if (!applied) return;
+          resetLargeColumnCaches(columnIndex);
         }
         state.headers.splice(columnIndex, 1);
         state.originalHeaders.splice(columnIndex, 1);
@@ -17916,7 +18082,7 @@ self.onmessage = (event) => {
         state.columnOrder = reindexColumnOrder(state.columnOrder, columnIndex);
         state.columnFilters = reindexColumnFilters(state.columnFilters, columnIndex);
         state.duplicateFilters = reindexColumnSet(state.duplicateFilters, columnIndex);
-        state.customColumns = reindexColumnSet(state.customColumns, columnIndex);
+        state.customColumns = reindexCustomColumns(state.customColumns, columnIndex);
         state.cellMeta = reindexCellMeta(state.cellMeta, columnIndex);
         state.editedCells = reindexCellKeyMap(state.editedCells, columnIndex);
         state.manualHighlights = reindexCellKeyMap(state.manualHighlights, columnIndex);
@@ -18059,7 +18225,7 @@ self.onmessage = (event) => {
         clearAllColumnFilters();
         invalidateColumnValueCache();
         invalidateColumnProfileCache();
-        state.customColumns = new Set();
+        state.customColumns = new Map();
         state.concatenateColumnItems = [];
         state.concatenateDragIndex = -1;
         state.dragColumn = null;

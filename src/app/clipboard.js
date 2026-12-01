@@ -262,13 +262,17 @@ function pasteClipboardTextIntoSelection(text) {
     const changes = [];
     cells.forEach(({ rowIndex, columnIndex, nextValue }, index) => {
       const previousValue = previousValues[index];
+      const previousDerivedOverride = getCellDerivedOverride(rowIndex, columnIndex);
       const changed = setCellValue(rowIndex, columnIndex, nextValue, {
         previousValue,
         recordHistory: false,
         invalidateCache: false,
         refreshIssues: false,
       });
-      if (changed) changes.push({ rowIndex, columnIndex, previousValue, nextValue });
+      if (changed) changes.push({
+        rowIndex, columnIndex, previousValue, nextValue, previousDerivedOverride,
+        nextDerivedOverride: getCellDerivedOverride(rowIndex, columnIndex),
+      });
     });
     selectCellRange(anchor.rowIndex, anchor.columnIndex, endRowIndex, endColumnIndex, { silent: true });
     if (changes.length) {

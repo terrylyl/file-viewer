@@ -114,6 +114,11 @@ async function readCellsForEdit(cells) {
     : values;
 }
 
+function getCellDerivedOverride(rowIndex, columnIndex) {
+  if (!getCustomColumnSources(state.customColumns.get(columnIndex)).length) return undefined;
+  return state.editedCells.has(getCellKey(rowIndex, columnIndex));
+}
+
 function setCellValue(rowIndex, columnIndex, value, options = {}) {
   if (!Number.isInteger(rowIndex) || !Number.isInteger(columnIndex)) return false;
   const row = getDataRow(rowIndex);
@@ -121,16 +126,22 @@ function setCellValue(rowIndex, columnIndex, value, options = {}) {
   const nextValue = String(value ?? "");
   // 批量预读可能淘汰缓存，写入和撤销历史共用预读时保留的真实原值。
   const currentValue = String(options.previousValue ?? getDataCellValue(rowIndex, columnIndex) ?? "");
-  if (currentValue === nextValue) return false;
+  const previousDerivedOverride = getCellDerivedOverride(rowIndex, columnIndex);
+  const nextDerivedOverride = previousDerivedOverride === undefined ? undefined : options.derivedOverride ?? true;
+  if (currentValue === nextValue && (options.derivedOverride === undefined || previousDerivedOverride === nextDerivedOverride)) return false;
   const key = getCellKey(rowIndex, columnIndex);
   const originalValue = state.editedCells.has(key)
     ? getEditedCellOriginalValue(rowIndex, columnIndex)
     : currentValue;
   // 大文件模式下编辑值归 largeData.editedValues 所有，整行缓存只是可能存在的展示副本。
-  if (row) row[columnIndex] = nextValue;
-  if (isLargeDataMode()) syncLargePreviewAfterCellChange(rowIndex, columnIndex, nextValue);
+  if (row) row[columnIndex] = nextDerivedOverride === false
+    ? evaluateCustomColumn(state.customColumns.get(columnIndex), rowIndex, (source) => row[source])
+    : nextValue;
+  if (isLargeDataMode()) syncLargePreviewAfterCellChange(rowIndex, columnIndex, nextValue, nextDerivedOverride === false);
   touchCellVersion(rowIndex, columnIndex);
-  syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue);
+  if (nextDerivedOverride === false) state.editedCells.delete(key);
+  else if (nextDerivedOverride === true) state.editedCells.set(key, originalValue);
+  else syncEditedCellTracking(rowIndex, columnIndex, originalValue, nextValue);
   if (state.cellMeta?.size) state.cellMeta.delete(`${rowIndex}:${columnIndex}`);
   if (options.invalidateCache !== false) {
     invalidateColumnValueCache(columnIndex);
@@ -144,6 +155,8 @@ function setCellValue(rowIndex, columnIndex, value, options = {}) {
       columnIndex,
       previousValue: currentValue,
       nextValue,
+      previousDerivedOverride,
+      nextDerivedOverride,
     });
   }
   scheduleRecoveryDraftSave();
@@ -170,32 +183,52 @@ function refreshAfterCellValueBatchChange(changes) {
   }
   const touchedRows = new Set();
   const touchedColumns = new Set();
+  const changedColumnsByRow = new Map();
+  const workerChanges = [...changes];
+  const indexed = isLargeDataMode();
+  const derivedCellsToRefresh = [];
   for (const change of changes) {
     touchedRows.add(change.rowIndex);
     touchedColumns.add(change.columnIndex);
+    if (!state.customColumns.size) continue;
+    if (!changedColumnsByRow.has(change.rowIndex)) changedColumnsByRow.set(change.rowIndex, new Set());
+    changedColumnsByRow.get(change.rowIndex).add(change.columnIndex);
+    if (indexed && getCellDerivedOverride(change.rowIndex, change.columnIndex) === false) derivedCellsToRefresh.push(change);
   }
+  for (const [rowIndex, columns] of changedColumnsByRow) {
+    for (const columnIndex of getDependentCustomColumns(state.customColumns, columns)) {
+      if (getCellDerivedOverride(rowIndex, columnIndex)) continue;
+      touchedColumns.add(columnIndex);
+      if (!columns.has(columnIndex)) touchCellVersion(rowIndex, columnIndex);
+      if (indexed) derivedCellsToRefresh.push({ rowIndex, columnIndex });
+      else {
+        const row = getDataRow(rowIndex);
+        row[columnIndex] = evaluateCustomColumn(state.customColumns.get(columnIndex), rowIndex, (source) => row[source]);
+        if (!columns.has(columnIndex)) workerChanges.push({ rowIndex, columnIndex });
+      }
+    }
+  }
+  if (derivedCellsToRefresh.length) invalidateLargeDerivedCells(derivedCellsToRefresh);
   for (const columnIndex of touchedColumns) {
     invalidateColumnValueCache(columnIndex);
     invalidateColumnProfileCache(columnIndex);
   }
   refreshIssuesAfterCellEdits(touchedRows);
-  patchQueryWorkerCells(changes);
+  patchQueryWorkerCells(workerChanges);
   recomputeView();
   updateFileStats();
   renderDetail();
   renderModal();
   syncEditSummary();
   if (touchedColumns.has(columnFilterMenu.columnIndex)) columnFilterMenu.refresh();
+  if (indexed && derivedCellsToRefresh.length) {
+    if (state.selected) prefetchLargeCell(state.selected.rowIndex, state.selected.columnIndex);
+    if (state.modalCell) prefetchLargeCell(state.modalCell.rowIndex, state.modalCell.columnIndex);
+  }
 }
 
 function refreshAfterCellValueChange(rowIndex, columnIndex) {
-  patchQueryWorkerCells([{ rowIndex, columnIndex }]);
-  recomputeView();
-  updateFileStats();
-  renderDetail();
-  renderModal();
-  syncEditSummary();
-  if (columnFilterMenu.columnIndex === columnIndex) columnFilterMenu.refresh();
+  refreshAfterCellValueBatchChange([{ rowIndex, columnIndex }]);
 }
 
 function saveCellEdit() {
@@ -341,7 +374,9 @@ function undoLastAction() {
   const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
   if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
   if (entry.type === "cell-value") {
-    const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.previousValue, { recordHistory: false });
+    const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.previousValue, {
+      recordHistory: false, derivedOverride: entry.previousDerivedOverride,
+    });
     refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
     els.leftStatus.textContent = changed
       ? `已撤回编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
@@ -352,6 +387,7 @@ function undoLastAction() {
     for (const change of changes) {
       const changed = setCellValue(change.rowIndex, change.columnIndex, change.previousValue, {
         recordHistory: false,
+        derivedOverride: change.previousDerivedOverride,
         invalidateCache: false,
         refreshIssues: false,
       });
@@ -380,7 +416,9 @@ function redoLastAction() {
   const focusEntry = entry.type === "cell-batch-value" ? entry.changes?.[0] : entry;
   if (focusEntry) focusOperationCell(focusEntry.rowIndex, focusEntry.columnIndex);
   if (entry.type === "cell-value") {
-    const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.nextValue, { recordHistory: false });
+    const changed = setCellValue(entry.rowIndex, entry.columnIndex, entry.nextValue, {
+      recordHistory: false, derivedOverride: entry.nextDerivedOverride,
+    });
     refreshAfterCellValueChange(entry.rowIndex, entry.columnIndex);
     els.leftStatus.textContent = changed
       ? `已恢复编辑 R${entry.rowIndex + 2}C${entry.columnIndex + 1}`
@@ -391,6 +429,7 @@ function redoLastAction() {
     for (const change of changes) {
       const changed = setCellValue(change.rowIndex, change.columnIndex, change.nextValue, {
         recordHistory: false,
+        derivedOverride: change.nextDerivedOverride,
         invalidateCache: false,
         refreshIssues: false,
       });

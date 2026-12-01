@@ -2028,28 +2028,20 @@ async function runQuery(request, token) {
 }
 
 async function patchCells(changes) {
+  const touchedColumns = new Set();
   for (const change of changes || []) {
     if (!Number.isInteger(change.rowIndex) || !Number.isInteger(change.columnIndex) || change.rowIndex < 0 || change.rowIndex >= rowCount) continue;
-    cellOverrides.set(getOverrideKey(change.rowIndex, change.columnIndex), String(change.value ?? ""));
-    duplicateValueCache.delete(change.columnIndex);
+    const key = getOverrideKey(change.rowIndex, change.columnIndex);
+    if (change.followSource) cellOverrides.delete(key);
+    else cellOverrides.set(key, String(change.value ?? ""));
+    touchedColumns.add(change.columnIndex);
   }
+  for (const columnIndex of getDependentCustomColumns(virtualColumns, touchedColumns)) touchedColumns.add(columnIndex);
+  for (const columnIndex of touchedColumns) duplicateValueCache.delete(columnIndex);
 }
 
 function reindexVirtualColumnsAfterDelete(removedColumnIndex) {
-  const next = new Map();
-  for (const [columnIndex, definition] of virtualColumns) {
-    if (columnIndex === removedColumnIndex) continue;
-    const nextDefinition = { ...definition };
-    if (Number(nextDefinition.sourceColumnIndex) > removedColumnIndex) nextDefinition.sourceColumnIndex -= 1;
-    if (Array.isArray(nextDefinition.items)) {
-      nextDefinition.items = nextDefinition.items.map((item) => ({
-        ...item,
-        columnIndex: Number(item.columnIndex) > removedColumnIndex ? Number(item.columnIndex) - 1 : Number(item.columnIndex),
-      }));
-    }
-    next.set(columnIndex > removedColumnIndex ? columnIndex - 1 : columnIndex, nextDefinition);
-  }
-  virtualColumns = next;
+  virtualColumns = reindexCustomColumns(virtualColumns, removedColumnIndex);
   const nextOverrides = new Map();
   for (const [key, value] of cellOverrides) {
     const [rowIndex, columnIndex] = key.split(":").map(Number);

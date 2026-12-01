@@ -562,12 +562,13 @@ function getInitialColumnWidth(header) {
   return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, String(header).length * 10 + 36)));
 }
 
-function registerAppendedColumn(columnName) {
+function registerAppendedColumn(columnName, definition) {
   const columnIndex = state.headers.length;
+  if (isLargeDataMode()) resetLargeColumnCaches();
   state.headers.push(columnName);
   state.originalHeaders.push(columnName);
   state.visibleColumns[columnIndex] = true;
-  state.customColumns.add(columnIndex);
+  state.customColumns.set(columnIndex, definition);
   state.columnOrder = state.columnOrder.length
     ? [...state.columnOrder, columnIndex]
     : state.headers.map((_, index) => index);
@@ -620,7 +621,7 @@ async function addDerivedColumn({ name, mode, sourceColumnIndex, constantValue }
       state.cellMeta = nextMeta;
     }
   }
-  registerAppendedColumn(columnName);
+  registerAppendedColumn(columnName, definition);
   closeAddColumnPopover();
   els.leftStatus.textContent = `已添加列：${columnName}`;
 }
@@ -644,7 +645,7 @@ async function addConcatenatedColumn({ name, items }) {
     });
   }
   saveConcatenateScheme({ name: columnName, items });
-  registerAppendedColumn(columnName);
+  registerAppendedColumn(columnName, definition);
   closeConcatenateColumnPopover();
   els.leftStatus.textContent = `已生成拼接列：${columnName}`;
 }
@@ -671,6 +672,12 @@ function restoreColumnName(columnIndex) {
 async function deleteCustomColumn(columnIndex) {
   if (!isCustomColumn(columnIndex)) return;
   const removedName = state.headers[columnIndex] || `Column ${columnIndex + 1}`;
+  const [dependentIndex] = getDependentCustomColumns(state.customColumns, [columnIndex]);
+  if (dependentIndex !== undefined) {
+    els.leftStatus.textContent = `无法删除「${removedName}」：派生列「${state.headers[dependentIndex]}」仍在使用它`;
+    showToast(els.leftStatus.textContent, { tone: "error" });
+    return;
+  }
   if (isLargeDataMode()) {
     els.leftStatus.textContent = `正在删除列：${removedName}`;
     const applied = await runLargeDataMutation("transform-columns", { operation: {
@@ -679,6 +686,7 @@ async function deleteCustomColumn(columnIndex) {
       headers: state.headers.filter((_, index) => index !== columnIndex),
     } });
     if (!applied) return;
+    resetLargeColumnCaches(columnIndex);
   }
   state.headers.splice(columnIndex, 1);
   state.originalHeaders.splice(columnIndex, 1);
@@ -688,7 +696,7 @@ async function deleteCustomColumn(columnIndex) {
   state.columnOrder = reindexColumnOrder(state.columnOrder, columnIndex);
   state.columnFilters = reindexColumnFilters(state.columnFilters, columnIndex);
   state.duplicateFilters = reindexColumnSet(state.duplicateFilters, columnIndex);
-  state.customColumns = reindexColumnSet(state.customColumns, columnIndex);
+  state.customColumns = reindexCustomColumns(state.customColumns, columnIndex);
   state.cellMeta = reindexCellMeta(state.cellMeta, columnIndex);
   state.editedCells = reindexCellKeyMap(state.editedCells, columnIndex);
   state.manualHighlights = reindexCellKeyMap(state.manualHighlights, columnIndex);
