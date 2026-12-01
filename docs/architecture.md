@@ -45,7 +45,8 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
 - `src/app/column-filter-menu.js` 管理列筛选弹层、活动列、搜索草稿和界面事件的行为。
 - `src/app/columns.js` 管理列概览、派生与拼接列、列重命名和删除。
-- `src/app/import.js`: dataset setup and CSV, JSON, JSONL, and Excel import orchestration.
+- `src/app/dataset.js` 负责发布活动数据集、重置随表状态、同步界面及维护编辑后的异常信息。
+- `src/app/import.js` 负责文件类型选择、读取、Worker 装载与 Excel 工作表请求。
 - `src/app/export.js`: filtered CSV/XLSX export and split-range planning UI.
 - `src/app/main.js`: command palette, workspace shortcuts, event wiring, and application startup.
 - `src/shared/*.js`: pure helpers reused by the main thread and Worker sources. `export-split.js` is the exception that only reaches the main thread — the build composes each target from the shared modules it actually needs, and no Worker plans export ranges.
@@ -478,6 +479,7 @@ src/
 │  ├─ content-preview.js
 │  ├─ column-filter-menu.js
 │  ├─ columns.js
+│  ├─ dataset.js
 │  ├─ import.js
 │  ├─ export.js
 │  └─ main.js

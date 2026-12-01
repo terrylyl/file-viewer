@@ -34,6 +34,7 @@ src/app/clipboard.js
 src/app/content-preview.js
 src/app/column-filter-menu.js
 src/app/columns.js
+src/app/dataset.js
 src/app/import.js
 src/app/export.js
 src/app/main.js

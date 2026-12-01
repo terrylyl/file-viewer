@@ -350,7 +350,6 @@ const state = {
 
 const dialogReturnFocus = new WeakMap();
 const concatenateMotionIds = new WeakMap();
-let workspaceRevealTimer = 0;
 let concatenateMotionId = 0;
 
 function createInlineWorker(scriptId) {

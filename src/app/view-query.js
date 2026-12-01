@@ -80,6 +80,16 @@ function seedQueryWorker() {
   });
 }
 
+function startDatasetView() {
+  if (isLargeDataMode()) {
+    recomputeView();
+    return;
+  }
+  seedQueryWorker();
+  // 空数据集不启动查询 Worker，必须直接替换旧视图。
+  if (!state.rows.length) applyQueryResult({ viewIndices: [], matchedRows: [] });
+}
+
 function serializeActiveColumnFilters() {
   return Object.entries(state.columnFilters).map(([columnKey, filter]) => {
     const mode = filter.mode === "exclude" ? "exclude" : filter.mode === "all" ? "all" : "include";

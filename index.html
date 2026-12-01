@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-cIcd0unS4Qu9IBERLP12acqV/n/yWJvJ8WdWK/6uX4k='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-6uYMzt2HCdwIkmGOSWCSEPWKB6SWWuShvsg/QFrhm98='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12181,7 +12181,6 @@ self.onmessage = (event) => {
 
       const dialogReturnFocus = new WeakMap();
       const concatenateMotionIds = new WeakMap();
-      let workspaceRevealTimer = 0;
       let concatenateMotionId = 0;
 
       function createInlineWorker(scriptId) {
@@ -14043,6 +14042,16 @@ self.onmessage = (event) => {
           rowCount: state.rows.length,
           chunkSize: ROW_CHUNK_SIZE,
         });
+      }
+
+      function startDatasetView() {
+        if (isLargeDataMode()) {
+          recomputeView();
+          return;
+        }
+        seedQueryWorker();
+        // 空数据集不启动查询 Worker，必须直接替换旧视图。
+        if (!state.rows.length) applyQueryResult({ viewIndices: [], matchedRows: [] });
       }
 
       function serializeActiveColumnFilters() {
@@ -17840,6 +17849,10 @@ self.onmessage = (event) => {
 
       // 新列的数据生成完之后的共同收尾：登记列、失效缓存、重算视图。
       // 数据怎么生成（主线程逐行写，或交给大文件 Worker 建虚拟列）由调用方负责。
+      function getInitialColumnWidth(header) {
+        return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, String(header).length * 10 + 36)));
+      }
+
       function registerAppendedColumn(columnName) {
         const columnIndex = state.headers.length;
         state.headers.push(columnName);
@@ -17849,10 +17862,7 @@ self.onmessage = (event) => {
         state.columnOrder = state.columnOrder.length
           ? [...state.columnOrder, columnIndex]
           : state.headers.map((_, index) => index);
-        state.columnWidths[columnIndex] = Math.max(
-          MIN_COL_WIDTH,
-          Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
-        );
+        state.columnWidths[columnIndex] = getInitialColumnWidth(columnName);
         invalidateColumnValueCache();
         invalidateColumnProfileCache();
         state.cellVersions = new Map();
@@ -18002,6 +18012,8 @@ self.onmessage = (event) => {
         els.leftStatus.textContent = `已删除自定义列：${removedName}`;
       }
 
+      let workspaceRevealTimer = 0;
+
       function updateFileStats() {
         els.fileStats.innerHTML = "";
         if (!state.file) return;
@@ -18087,9 +18099,7 @@ self.onmessage = (event) => {
         state.datasetRecoveryKey = getDatasetRecoveryKey(state.file);
         state.visibleColumns = state.headers.map(() => true);
         state.columnOrder = state.headers.map((_, index) => index);
-        state.columnWidths = state.headers.map((header) =>
-          Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, String(header).length * 10 + 36))),
-        );
+        state.columnWidths = state.headers.map(getInitialColumnWidth);
         clearAllColumnFilters();
         invalidateColumnValueCache();
         invalidateColumnProfileCache();
@@ -18121,8 +18131,7 @@ self.onmessage = (event) => {
         if (window.matchMedia("(min-width: 981px)").matches && els.detailPanel.classList.contains("collapsed")) {
           toggleDetailPanel({ animate: false });
         }
-        if (isLargeDataMode()) recomputeView();
-        else seedQueryWorker();
+        startDatasetView();
         renderDetail();
         checkForRecoveryDraft();
         els.columnsButton.disabled = !state.headers.length;
@@ -18142,6 +18151,20 @@ self.onmessage = (event) => {
         els.exportMenuButton.disabled = !state.rows.length;
         updateClipboardImportButton();
         setProgress(1, "解析完成");
+      }
+
+      function refreshIssuesAfterCellEdits(rowIndexes) {
+        const touchedRows = new Set([...rowIndexes].filter((rowIndex) => Number.isInteger(rowIndex) && rowIndex >= 0));
+        const keepUntouchedRowIssue = (issue) => !touchedRows.has((issue.rowNumber || 0) - 2);
+        state.issues = {
+          duplicateColumns: detectDuplicateHeaderIssues(state.headers),
+          inconsistentRows: (state.issues.inconsistentRows || []).filter(keepUntouchedRowIssue),
+          sparseRows: (state.issues.sparseRows || []).filter(keepUntouchedRowIssue),
+          longFields: (state.issues.longFields || []).filter(keepUntouchedRowIssue),
+        };
+        [...touchedRows]
+          .sort((left, right) => left - right)
+          .forEach((rowIndex) => appendRowIssues(state.issues, state.headers, state.rows[rowIndex], rowIndex));
       }
 
       // 手动指定优先于 .tsv 扩展名，扩展名优先于探测。CSV 仍可能用分号等分隔符。
@@ -18269,7 +18292,7 @@ self.onmessage = (event) => {
             clearLoadWatchdog();
             els.cancelLoadButton.hidden = true;
             state.loadingWorker = null;
-            setDataset({ ...message.result, largeWorker: worker, rowCount: message.result.rowCount });
+            setDataset({ ...message.result, largeWorker: worker });
             // 自动识别出来的路径回填成 placeholder：使用者要改的时候才知道从哪儿改起
             if (fileKind === "JSON") els.jsonRecordsPathInput.placeholder = message.result.file?.delimiter || "自动";
             els.leftStatus.textContent = `${indexedLabel}已就绪：${message.result.rowCount.toLocaleString()} 行；当前仅缓存视口附近的数据`;
@@ -18329,17 +18352,9 @@ self.onmessage = (event) => {
         updateSheetSelect([], "");
       }
 
-      function normalizeExcelWorkerResult(result) {
-        if (!result) return null;
-        return {
-          ...result,
-          cellMeta: Array.isArray(result.cellMetaEntries) ? new Map(result.cellMetaEntries) : new Map(),
-        };
-      }
-
       function applyExcelWorkerSheetResult(message, loadToken) {
         if (!isCurrentLoad(loadToken)) return;
-        const result = normalizeExcelWorkerResult(message.result);
+        const result = message.result;
         if (!result) throw new Error("Excel Worker 未返回 Sheet 数据");
         updateSheetSelect(message.sheetNames || state.excelSheetNames, message.activeSheetName || result.file?.delimiter || "");
         setDataset(result);
@@ -18426,20 +18441,6 @@ self.onmessage = (event) => {
         } catch (error) {
           fail(error.message);
         }
-      }
-
-      function refreshIssuesAfterCellEdits(rowIndexes) {
-        const touchedRows = new Set([...rowIndexes].filter((rowIndex) => Number.isInteger(rowIndex) && rowIndex >= 0));
-        const keepUntouchedRowIssue = (issue) => !touchedRows.has((issue.rowNumber || 0) - 2);
-        state.issues = {
-          duplicateColumns: detectDuplicateHeaderIssues(state.headers),
-          inconsistentRows: (state.issues.inconsistentRows || []).filter(keepUntouchedRowIssue),
-          sparseRows: (state.issues.sparseRows || []).filter(keepUntouchedRowIssue),
-          longFields: (state.issues.longFields || []).filter(keepUntouchedRowIssue),
-        };
-        [...touchedRows]
-          .sort((left, right) => left - right)
-          .forEach((rowIndex) => appendRowIssues(state.issues, state.headers, state.rows[rowIndex], rowIndex));
       }
 
       async function startExcelWorkerParse(file, loadToken, startedAt) {

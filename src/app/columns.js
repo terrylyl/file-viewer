@@ -551,6 +551,10 @@ function normalizeSelectionAfterColumnDelete(removedColumnIndex) {
 
 // 新列的数据生成完之后的共同收尾：登记列、失效缓存、重算视图。
 // 数据怎么生成（主线程逐行写，或交给大文件 Worker 建虚拟列）由调用方负责。
+function getInitialColumnWidth(header) {
+  return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, String(header).length * 10 + 36)));
+}
+
 function registerAppendedColumn(columnName) {
   const columnIndex = state.headers.length;
   state.headers.push(columnName);
@@ -560,10 +564,7 @@ function registerAppendedColumn(columnName) {
   state.columnOrder = state.columnOrder.length
     ? [...state.columnOrder, columnIndex]
     : state.headers.map((_, index) => index);
-  state.columnWidths[columnIndex] = Math.max(
-    MIN_COL_WIDTH,
-    Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, columnName.length * 10 + 36)),
-  );
+  state.columnWidths[columnIndex] = getInitialColumnWidth(columnName);
   invalidateColumnValueCache();
   invalidateColumnProfileCache();
   state.cellVersions = new Map();

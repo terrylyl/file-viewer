@@ -1,145 +1,3 @@
-function updateFileStats() {
-  els.fileStats.innerHTML = "";
-  if (!state.file) return;
-  const issueCount =
-    state.issues.inconsistentRows.length +
-    state.issues.sparseRows.length +
-    state.issues.longFields.length +
-    (state.issues.duplicateColumns || []).length;
-  const stats = [
-    state.file.name,
-    formatBytes(state.file.size),
-    `${state.rows.length.toLocaleString()} 行 × ${state.headers.length.toLocaleString()} 列`,
-    state.file.encoding,
-    state.file.kind === "CSV" ? delimiterLabel(state.file.delimiter) : state.file.delimiter,
-    state.file.sheetCount ? `${state.file.sheetCount} sheets` : "",
-    `${state.file.parseMs} ms`,
-    `${issueCount.toLocaleString()} 个异常`,
-    // 静默丢记录比直接报错更危险：跳过了多少必须常驻显示，状态栏会被后续消息冲掉。
-    state.file.skippedElements ? `跳过 ${state.file.skippedElements.toLocaleString()} 项非对象元素` : "",
-  ].filter(Boolean);
-  if ((state.issues.duplicateColumns || []).length) {
-    stats.push(`重复列名 ${(state.issues.duplicateColumns || []).length}`);
-  }
-  const summary = document.createElement("span");
-  summary.className = `file-summary${issueCount ? " warning" : ""}`;
-  summary.textContent = stats.join(" · ");
-  summary.title = summary.textContent;
-  els.fileStats.appendChild(summary);
-}
-
-function finishWorkspaceReveal() {
-  if (workspaceRevealTimer) window.clearTimeout(workspaceRevealTimer);
-  workspaceRevealTimer = 0;
-  els.appRoot.classList.remove("workspace-revealing", "workspace-reveal-active");
-  els.emptyState.style.display = state.rows.length ? "none" : "grid";
-}
-
-function beginWorkspaceReveal() {
-  if (workspaceRevealTimer) window.clearTimeout(workspaceRevealTimer);
-  workspaceRevealTimer = 0;
-  els.appRoot.classList.remove("workspace-reveal-active");
-  els.appRoot.classList.add("workspace-revealing");
-  els.emptyState.style.display = "grid";
-}
-
-function activateWorkspaceReveal() {
-  if (els.appRoot.classList.contains("workspace-reveal-active")) return;
-  requestAnimationFrame(() => {
-    if (!els.appRoot.classList.contains("workspace-revealing")) return;
-    els.appRoot.classList.add("workspace-reveal-active");
-    workspaceRevealTimer = window.setTimeout(finishWorkspaceReveal, 240);
-  });
-}
-
-function syncAppDataState() {
-  const hasData = Boolean(state.headers.length || state.rows.length);
-  els.appRoot.classList.toggle("has-data", hasData);
-  if (hasData) setMobileToolsExpanded(false);
-}
-
-function setDataset(result) {
-  const shouldRevealWorkspace =
-    !state.headers.length &&
-    !state.rows.length &&
-    Boolean(result.largeWorker ? result.rowCount : result.rows?.length) &&
-    window.matchMedia("(min-width: 981px)").matches;
-  if (shouldRevealWorkspace) beginWorkspaceReveal();
-  else finishWorkspaceReveal();
-  state.headers = result.headers || [];
-  state.originalHeaders = [...state.headers];
-  if (result.largeWorker) initializeLargeDataWorker(result.largeWorker, result);
-  else {
-    state.rows = createChunkedRows(result.rows || []);
-    state.rowChunks = state.rows.__chunks;
-  }
-  state.issues = result.issues || createDatasetIssues();
-  state.cellMeta = result.cellMeta instanceof Map
-    ? result.cellMeta
-    : Array.isArray(result.cellMetaEntries)
-      ? new Map(result.cellMetaEntries)
-      : new Map();
-  state.file = result.file || null;
-  state.datasetRecoveryKey = getDatasetRecoveryKey(state.file);
-  state.visibleColumns = state.headers.map(() => true);
-  state.columnOrder = state.headers.map((_, index) => index);
-  state.columnWidths = state.headers.map((header) =>
-    Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.max(DEFAULT_COL_WIDTH, String(header).length * 10 + 36))),
-  );
-  clearAllColumnFilters();
-  invalidateColumnValueCache();
-  invalidateColumnProfileCache();
-  state.customColumns = new Set();
-  state.concatenateColumnItems = [];
-  state.concatenateDragIndex = -1;
-  state.dragColumn = null;
-  state.hiddenRows = new Set();
-  state.rowWindow = { mode: "all" };
-  columnFilterMenu.close();
-  state.detailMode = "cell";
-  state.profileColumnIndex = -1;
-  state.sort = { column: -1, direction: "none" };
-  state.selected = state.rows.length && state.headers.length ? { rowIndex: 0, columnIndex: 0 } : null;
-  state.cellEdit = null;
-  state.editedCells = new Map();
-  state.manualHighlights = new Map();
-  state.undoStack = [];
-  state.redoStack = [];
-  state.selectionDrag = null;
-  state.cellVersions = new Map();
-  state.cellRenderCache = new Map();
-  clearSelectionToSelected();
-  updateSearchColumns();
-  renderColumnPopover();
-  renderColumnOverview();
-  updateFileStats();
-  syncAppDataState();
-  if (window.matchMedia("(min-width: 981px)").matches && els.detailPanel.classList.contains("collapsed")) {
-    toggleDetailPanel({ animate: false });
-  }
-  if (isLargeDataMode()) recomputeView();
-  else seedQueryWorker();
-  renderDetail();
-  checkForRecoveryDraft();
-  els.columnsButton.disabled = !state.headers.length;
-  els.addColumnButton.disabled = !state.headers.length;
-  els.concatenateColumnButton.disabled = !state.headers.length;
-  els.rowFilterButton.disabled = !state.rows.length;
-  els.clearAllFiltersButton.disabled = !state.headers.length;
-  els.exportFormatSelect.disabled = !state.rows.length;
-  els.exportSplitModeSelect.disabled = !state.rows.length;
-  els.exportSplitCountInput.disabled = !state.rows.length;
-  els.exportSplitRowsInput.disabled = !state.rows.length;
-  els.exportSplitSizeInput.disabled = !state.rows.length;
-  // 换了数据集，上一个文件的拆分范围不能留下来继续用
-  els.exportSplitModeSelect.value = "none";
-  state.exportCustomRanges = [];
-  els.exportCsvButton.disabled = !state.rows.length;
-  els.exportMenuButton.disabled = !state.rows.length;
-  updateClipboardImportButton();
-  setProgress(1, "解析完成");
-}
-
 // 手动指定优先于 .tsv 扩展名，扩展名优先于探测。CSV 仍可能用分号等分隔符。
 function getCsvImportOptions(file) {
   const headerRow = Number.parseInt(els.headerRowInput.value, 10);
@@ -265,7 +123,7 @@ async function parseLargeTextFile(file, fileKind) {
       clearLoadWatchdog();
       els.cancelLoadButton.hidden = true;
       state.loadingWorker = null;
-      setDataset({ ...message.result, largeWorker: worker, rowCount: message.result.rowCount });
+      setDataset({ ...message.result, largeWorker: worker });
       // 自动识别出来的路径回填成 placeholder：使用者要改的时候才知道从哪儿改起
       if (fileKind === "JSON") els.jsonRecordsPathInput.placeholder = message.result.file?.delimiter || "自动";
       els.leftStatus.textContent = `${indexedLabel}已就绪：${message.result.rowCount.toLocaleString()} 行；当前仅缓存视口附近的数据`;
@@ -325,17 +183,9 @@ function resetExcelWorkbook() {
   updateSheetSelect([], "");
 }
 
-function normalizeExcelWorkerResult(result) {
-  if (!result) return null;
-  return {
-    ...result,
-    cellMeta: Array.isArray(result.cellMetaEntries) ? new Map(result.cellMetaEntries) : new Map(),
-  };
-}
-
 function applyExcelWorkerSheetResult(message, loadToken) {
   if (!isCurrentLoad(loadToken)) return;
-  const result = normalizeExcelWorkerResult(message.result);
+  const result = message.result;
   if (!result) throw new Error("Excel Worker 未返回 Sheet 数据");
   updateSheetSelect(message.sheetNames || state.excelSheetNames, message.activeSheetName || result.file?.delimiter || "");
   setDataset(result);
@@ -422,20 +272,6 @@ async function parseTextFile(file, fileKind) {
   } catch (error) {
     fail(error.message);
   }
-}
-
-function refreshIssuesAfterCellEdits(rowIndexes) {
-  const touchedRows = new Set([...rowIndexes].filter((rowIndex) => Number.isInteger(rowIndex) && rowIndex >= 0));
-  const keepUntouchedRowIssue = (issue) => !touchedRows.has((issue.rowNumber || 0) - 2);
-  state.issues = {
-    duplicateColumns: detectDuplicateHeaderIssues(state.headers),
-    inconsistentRows: (state.issues.inconsistentRows || []).filter(keepUntouchedRowIssue),
-    sparseRows: (state.issues.sparseRows || []).filter(keepUntouchedRowIssue),
-    longFields: (state.issues.longFields || []).filter(keepUntouchedRowIssue),
-  };
-  [...touchedRows]
-    .sort((left, right) => left - right)
-    .forEach((rowIndex) => appendRowIssues(state.issues, state.headers, state.rows[rowIndex], rowIndex));
 }
 
 async function startExcelWorkerParse(file, loadToken, startedAt) {
