@@ -27,6 +27,7 @@ function createLargeDataApp() {
   const context = {
     LARGE_CELL_CACHE_MAX_BYTES: 1024 * 1024,
     LARGE_PREVIEW_CACHE_MAX_BYTES: 1024 * 1024,
+    LARGE_EXPENSIVE_OPERATION_MAX_BYTES: Infinity,
     MAX_EDIT_HISTORY: 1000,
     RECOVERY_DRAFT_SESSION_PREFIX: "draft:",
     RECOVERY_DRAFT_SAVE_DELAY: 300,
@@ -67,18 +68,23 @@ function createLargeDataApp() {
       columnValueTokens: new Map(),
       columnValueTruncated: new Set(),
       columnValueTokenCounter: 0,
+      columnProfileCache: new Map(),
+      columnProfilePending: new Set(),
+      columnProfileTokens: new Map(),
+      columnProfileTokenCounter: 0,
+      queryToken: 0,
     },
   };
   vm.createContext(context);
   vm.runInContext([
     extractFunctions("../src/app/state.js", ["beginLoad", "isCurrentLoad"]),
     readFileSync(new URL("../src/shared/cell-preview.js", import.meta.url), "utf8"),
-    ...["row-store", "large-data", "table", "editing", "recovery-draft", "clipboard", "filtering"].map((name) =>
+    ...["row-store", "large-data", "table", "editing", "recovery-draft", "clipboard", "filtering", "view-query", "profile"].map((name) =>
       readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),
   ].join("\n\n"), context);
   for (const name of [
     "invalidateColumnValueCache", "invalidateColumnProfileCache", "refreshIssuesAfterCellEdits",
-    "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "applyColumnProfileReply", "setProgress",
+    "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "renderColumnProfileError", "setProgress",
     "syncEditSummary", "renderColumnFilterValues", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
     "resetXlsxConversionOffer",
   ]) context[name] = stub(name);
@@ -174,6 +180,46 @@ test("starting another load terminates the indexed session and settles its outst
   assert.equal(read.status, "rejected");
   assert.equal(mutation.value, false);
   assert.equal(previousDataset.pendingRequests.size, 0);
+});
+
+test("a stopped indexed worker releases column scans and immediately fails new requests", async () => {
+  const { context, state, posted, worker, calls } = createLargeDataApp();
+  state.columnFilterMenu.columnIndex = 1;
+  state.detailMode = "profile";
+  state.profileColumnIndex = 1;
+  context.requestColumnUniqueValues(1);
+  context.requestColumnProfile(1);
+  context.cacheLargeCell({ rowIndex: 2, columnIndex: 1, value: "cached" });
+  const pendingRead = assert.rejects(context.requestLargeCell(0, 0), /worker stopped/);
+  worker.onerror({ message: "worker stopped" });
+  await pendingRead;
+  assert.equal(context.isColumnValuePending(1), false);
+  assert.equal(state.columnProfilePending.size, 0);
+  assert.match(context.els.columnFilterSummary.textContent, /worker stopped/);
+  assert.ok(calls.some(([action, error]) => action === "renderColumnProfileError" && error === "worker stopped"));
+  const previousPosts = posted.length;
+  await assert.rejects(context.requestLargeRows([0]), /worker stopped/);
+  assert.equal((await context.requestLargeCell(2, 1)).value, "cached");
+  context.requestColumnUniqueValues(1);
+  context.requestColumnProfile(1);
+  assert.equal(context.isColumnValuePending(1), false);
+  assert.equal(state.columnProfilePending.size, 0);
+  assert.equal(context.runQueryInWorker({}), true, "virtual rows must not fall back to a synchronous scan");
+  assert.equal(posted.length, previousPosts);
+});
+
+test("ordinary column scans use the current query Worker version", () => {
+  const { context, state, worker, posted } = createLargeDataApp();
+  state.largeData = null;
+  state.queryRowsVersion = 7;
+  state.queryWorkerReadyVersion = 7;
+  state.queryWorker = worker;
+  context.requestColumnUniqueValues(1);
+  context.requestColumnProfile(1);
+  assert.deepEqual(posted, [
+    { kind: "unique-values", version: 7, token: 1, columnIndex: 1 },
+    { kind: "column-profile", version: 7, token: 1, columnIndex: 1 },
+  ]);
 });
 
 test("a dataset switch aborts an unfinished streaming export", async () => {

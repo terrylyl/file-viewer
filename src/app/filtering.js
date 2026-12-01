@@ -49,13 +49,7 @@ function requestColumnUniqueValues(columnIndex) {
   state.columnValueTokenCounter = token;
   state.columnValuePending.add(cacheKey);
   state.columnValueTokens.set(cacheKey, token);
-  const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-  worker.postMessage({
-    kind: "unique-values",
-    token,
-    ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-    columnIndex,
-  });
+  postQueryWorkerRequest("unique-values", token, { columnIndex });
 }
 
 // 两个 Worker 的唯一值回执都走这里：完成、失败、被取消三条路径都要释放该列的 pending，

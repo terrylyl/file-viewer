@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-9DGm2uZB3PAtv3y8fkWQIbaHqwZZFjfl49GWYkAynfA='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-0ZXfzYeYKOxxb+QF6UMM9o4QP31ybYoyoQpFmoNacEo='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12434,6 +12434,7 @@ self.onmessage = (event) => {
 
       function requestLargeData(kind, payload) {
         const data = state.largeData;
+        if (data.workerError) return Promise.reject(data.workerError);
         const token = ++data.nextRequestToken;
         return new Promise((resolve, reject) => {
           data.pendingRequests.set(token, { resolve, reject });
@@ -12555,11 +12556,12 @@ self.onmessage = (event) => {
           pendingCellKeys: new Map(),
           editedValues: new Map(),
           nextRequestToken: 0,
+          workerError: null,
         };
         state.rows = createLargeRows(result.rowCount || 0);
         state.rowChunks = [];
         worker.onmessage = (event) => {
-          if (worker !== state.largeDataWorker) return;
+          if (worker !== state.largeDataWorker || data.workerError) return;
           const message = event.data || {};
           if (message.type === "progress") {
             setProgress(message.progress, message.stage);
@@ -12575,7 +12577,7 @@ self.onmessage = (event) => {
             return;
           }
           if (message.type === "query-error") {
-            if (message.token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message.message}`;
+            failIndexedQueryRequest("query", message.token, message.message);
             return;
           }
           if (applyColumnValueReply(message) || applyColumnProfileReply(message)) return;
@@ -12586,8 +12588,16 @@ self.onmessage = (event) => {
           else pending.resolve(message);
         };
         const handleLargeWorkerFailure = (message) => {
-          if (worker !== state.largeDataWorker || !state.largeData) return;
-          rejectLargeDataRequests(data, new Error(message));
+          if (worker !== state.largeDataWorker || data.workerError) return;
+          data.workerError = new Error(message);
+          worker.terminate();
+          rejectLargeDataRequests(data, data.workerError);
+          for (const [columnKey, token] of state.columnValueTokens) {
+            failIndexedQueryRequest("unique-values", token, message, Number(columnKey));
+          }
+          for (const [columnKey, token] of state.columnProfileTokens) {
+            failIndexedQueryRequest("column-profile", token, message, Number(columnKey));
+          }
           els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
         };
         worker.onerror = (event) => {
@@ -13386,13 +13396,7 @@ self.onmessage = (event) => {
         state.columnValueTokenCounter = token;
         state.columnValuePending.add(cacheKey);
         state.columnValueTokens.set(cacheKey, token);
-        const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-        worker.postMessage({
-          kind: "unique-values",
-          token,
-          ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-          columnIndex,
-        });
+        postQueryWorkerRequest("unique-values", token, { columnIndex });
       }
 
       // 两个 Worker 的唯一值回执都走这里：完成、失败、被取消三条路径都要释放该列的 pending，
@@ -13930,12 +13934,32 @@ self.onmessage = (event) => {
       }
 
       function canUseQueryWorker() {
+        // 索引数据没有同步读行路径。Worker 停止后，异步请求仍应返回明确错误。
         if (isLargeDataMode()) return true;
         return Boolean(
           state.queryWorker &&
           state.queryWorkerReadyVersion === state.queryRowsVersion &&
           !state.queryWorkerDirty,
         );
+      }
+
+      function failIndexedQueryRequest(kind, token, message, columnIndex) {
+        if (kind === "query") {
+          if (token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message}`;
+          return;
+        }
+        const reply = { type: `${kind}-error`, token, columnIndex, message };
+        if (!applyColumnValueReply(reply)) applyColumnProfileReply(reply);
+      }
+
+      function postQueryWorkerRequest(kind, token, payload) {
+        const indexed = isLargeDataMode();
+        if (indexed && state.largeData.workerError) {
+          failIndexedQueryRequest(kind, token, state.largeData.workerError.message, payload.columnIndex);
+          return;
+        }
+        const worker = indexed ? state.largeDataWorker : state.queryWorker;
+        worker.postMessage({ kind, token, ...(indexed ? {} : { version: state.queryRowsVersion }), ...payload });
       }
 
       function seedQueryWorker() {
@@ -14039,13 +14063,7 @@ self.onmessage = (event) => {
         if (!canUseQueryWorker()) return false;
         const token = state.queryToken + 1;
         state.queryToken = token;
-        const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-        worker.postMessage({
-          kind: "query",
-          token,
-          ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-          request,
-        });
+        postQueryWorkerRequest("query", token, { request });
         return true;
       }
 
@@ -14163,13 +14181,7 @@ self.onmessage = (event) => {
         state.columnProfilePending.add(columnKey);
         state.columnProfileTokens.set(columnKey, token);
         if (canUseQueryWorker()) {
-          const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-          worker.postMessage({
-            kind: "column-profile",
-            token,
-            ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-            columnIndex,
-          });
+          postQueryWorkerRequest("column-profile", token, { columnIndex });
           return;
         }
         window.setTimeout(() => {

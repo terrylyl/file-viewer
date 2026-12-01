@@ -73,13 +73,7 @@ function requestColumnProfile(columnIndex) {
   state.columnProfilePending.add(columnKey);
   state.columnProfileTokens.set(columnKey, token);
   if (canUseQueryWorker()) {
-    const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-    worker.postMessage({
-      kind: "column-profile",
-      token,
-      ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-      columnIndex,
-    });
+    postQueryWorkerRequest("column-profile", token, { columnIndex });
     return;
   }
   window.setTimeout(() => {

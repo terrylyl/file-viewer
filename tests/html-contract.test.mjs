@@ -730,7 +730,6 @@ test("column unique values can be computed asynchronously in the worker", () => 
   assert.match(html, /COLUMN_UNIQUE_WORKER_THRESHOLD\s*=\s*10000/, "missing async unique value threshold");
   assert.match(html, /columnValuePending:\s*new Set\(\)/, "missing async column-value pending state");
   assert.match(html, /function requestColumnUniqueValues\(/, "missing async unique-value request helper");
-  assert.match(html, /kind:\s*"unique-values"/, "main thread should request worker unique values");
   assert.match(html, /type:\s*"unique-values-complete"/, "query worker should return unique values");
   assert.match(html, /computeUniqueValues\(message\.columnIndex\)/, "query worker should compute unique values by column");
   assert.match(html, /isColumnValuePending\(columnIndex\)/, "filter menu should recognize pending unique values");
@@ -1284,7 +1283,6 @@ test("column profiling runs in the query worker and exposes filter actions", () 
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), `column profile UI should expose #${id}`);
   }
-  assert.match(html, /kind:\s*"column-profile"/, "the app should request profiles from the query worker");
   assert.match(html, /type:\s*"column-profile-complete"/, "the query worker should return completed profiles");
   assert.match(html, /function invalidateColumnProfileCache\(/, "column profiles should have explicit cache invalidation");
   assert.match(html, /type:\s*"profile-invalid"/, "profile anomalies should reuse column filter state");

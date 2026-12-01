@@ -76,6 +76,7 @@ function canRunLargeExpensiveOperation() {
 
 function requestLargeData(kind, payload) {
   const data = state.largeData;
+  if (data.workerError) return Promise.reject(data.workerError);
   const token = ++data.nextRequestToken;
   return new Promise((resolve, reject) => {
     data.pendingRequests.set(token, { resolve, reject });
@@ -197,11 +198,12 @@ function initializeLargeDataWorker(worker, result) {
     pendingCellKeys: new Map(),
     editedValues: new Map(),
     nextRequestToken: 0,
+    workerError: null,
   };
   state.rows = createLargeRows(result.rowCount || 0);
   state.rowChunks = [];
   worker.onmessage = (event) => {
-    if (worker !== state.largeDataWorker) return;
+    if (worker !== state.largeDataWorker || data.workerError) return;
     const message = event.data || {};
     if (message.type === "progress") {
       setProgress(message.progress, message.stage);
@@ -217,7 +219,7 @@ function initializeLargeDataWorker(worker, result) {
       return;
     }
     if (message.type === "query-error") {
-      if (message.token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message.message}`;
+      failIndexedQueryRequest("query", message.token, message.message);
       return;
     }
     if (applyColumnValueReply(message) || applyColumnProfileReply(message)) return;
@@ -228,8 +230,16 @@ function initializeLargeDataWorker(worker, result) {
     else pending.resolve(message);
   };
   const handleLargeWorkerFailure = (message) => {
-    if (worker !== state.largeDataWorker || !state.largeData) return;
-    rejectLargeDataRequests(data, new Error(message));
+    if (worker !== state.largeDataWorker || data.workerError) return;
+    data.workerError = new Error(message);
+    worker.terminate();
+    rejectLargeDataRequests(data, data.workerError);
+    for (const [columnKey, token] of state.columnValueTokens) {
+      failIndexedQueryRequest("unique-values", token, message, Number(columnKey));
+    }
+    for (const [columnKey, token] of state.columnProfileTokens) {
+      failIndexedQueryRequest("column-profile", token, message, Number(columnKey));
+    }
     els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
   };
   worker.onerror = (event) => {

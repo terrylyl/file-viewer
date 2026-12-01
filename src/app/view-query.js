@@ -7,12 +7,32 @@ function terminateQueryWorker() {
 }
 
 function canUseQueryWorker() {
+  // 索引数据没有同步读行路径。Worker 停止后，异步请求仍应返回明确错误。
   if (isLargeDataMode()) return true;
   return Boolean(
     state.queryWorker &&
     state.queryWorkerReadyVersion === state.queryRowsVersion &&
     !state.queryWorkerDirty,
   );
+}
+
+function failIndexedQueryRequest(kind, token, message, columnIndex) {
+  if (kind === "query") {
+    if (token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message}`;
+    return;
+  }
+  const reply = { type: `${kind}-error`, token, columnIndex, message };
+  if (!applyColumnValueReply(reply)) applyColumnProfileReply(reply);
+}
+
+function postQueryWorkerRequest(kind, token, payload) {
+  const indexed = isLargeDataMode();
+  if (indexed && state.largeData.workerError) {
+    failIndexedQueryRequest(kind, token, state.largeData.workerError.message, payload.columnIndex);
+    return;
+  }
+  const worker = indexed ? state.largeDataWorker : state.queryWorker;
+  worker.postMessage({ kind, token, ...(indexed ? {} : { version: state.queryRowsVersion }), ...payload });
 }
 
 function seedQueryWorker() {
@@ -116,13 +136,7 @@ function runQueryInWorker(request) {
   if (!canUseQueryWorker()) return false;
   const token = state.queryToken + 1;
   state.queryToken = token;
-  const worker = isLargeDataMode() ? state.largeDataWorker : state.queryWorker;
-  worker.postMessage({
-    kind: "query",
-    token,
-    ...(isLargeDataMode() ? {} : { version: state.queryRowsVersion }),
-    request,
-  });
+  postQueryWorkerRequest("query", token, { request });
   return true;
 }
 
