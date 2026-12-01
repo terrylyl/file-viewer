@@ -51,7 +51,6 @@ function createLargeDataApp() {
       selected: { rowIndex: 0, columnIndex: 1 },
       visibleColumns: [true, true],
       columnOrder: [0, 1],
-      viewIndices: [0, 1, 2],
       customColumns: new Set([1]),
       editedCells: new Map(),
       cellVersions: new Map(),
@@ -79,7 +78,7 @@ function createLargeDataApp() {
   vm.runInContext([
     extractFunctions("../src/app/state.js", ["beginLoad", "isCurrentLoad"]),
     readFileSync(new URL("../src/shared/cell-preview.js", import.meta.url), "utf8"),
-    ...["row-store", "large-data", "table", "editing", "recovery-draft", "clipboard", "filtering", "view-query", "profile"].map((name) =>
+    ...["row-store", "large-data", "visible-rows", "table", "editing", "recovery-draft", "clipboard", "filtering", "view-query", "profile"].map((name) =>
       readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),
   ].join("\n\n"), context);
   for (const name of [
@@ -88,7 +87,8 @@ function createLargeDataApp() {
     "syncEditSummary", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
     "resetXlsxConversionOffer",
   ]) context[name] = stub(name);
-  context.getVisibleRowPosition = (rowIndex) => context.state.viewIndices.indexOf(rowIndex);
+  const visibleRows = vm.runInContext("visibleRows", context);
+  visibleRows.replace([0, 1, 2], true);
   context.initializeLargeDataWorker(worker, { rowCount: 3 });
   const replyCell = (request, value, error = null) => worker.onmessage({ data: error
     ? { type: "error", token: request.token, message: error }
@@ -99,7 +99,7 @@ function createLargeDataApp() {
       callback();
     }
   };
-  return { context, state: context.state, worker, posted, calls, storage, timers, replyCell, runTimers };
+  return { context, state: context.state, visibleRows, worker, posted, calls, storage, timers, replyCell, runTimers };
 }
 
 test("a failed indexed cell read settles only its own request and permits a retry", async () => {
@@ -270,6 +270,14 @@ test("all parts of an export use the format selected when it started", async () 
   assert.deepEqual(calls.filter(([name]) => name === "xlsx" || name === "csv"), [["xlsx", 0], ["xlsx", 1]]);
 });
 
+test("split export reads ranges in visible order from an indexed view", () => {
+  const { context, visibleRows } = createLargeDataApp();
+  visibleRows.replace(Uint32Array.of(8, 1, 6, 2), true);
+  vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
+  context.getExportSplitRanges = () => [{ start: 3, end: 4 }, { start: 1, end: 2 }];
+  assert.deepEqual(Array.from(context.getFilteredExportRowGroups(), (rows) => [...rows]), [[6, 2], [8, 1]]);
+});
+
 test("a sheet switch within one workbook cannot mix split export parts", async () => {
   const { context, state } = createLargeDataApp();
   state.largeData = null;
@@ -433,11 +441,11 @@ test("pending paste preserves edits made while original values are being read", 
 });
 
 test("ordinary-file paste remains synchronous and undoable", () => {
-  const { context, state } = createLargeDataApp();
+  const { context, state, visibleRows } = createLargeDataApp();
   state.largeData = null;
   state.largeDataWorker = null;
   state.rows = [["a", "1"], ["b", "2"]];
-  state.viewIndices = [0, 1];
+  visibleRows.replace([0, 1], false);
   assert.equal(context.pasteClipboardTextIntoSelection("x\ny"), true);
   assert.equal(state.rows[1][1], "y");
   context.undoLastAction();

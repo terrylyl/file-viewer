@@ -779,13 +779,6 @@ test("worker object URLs are released", () => {
   assert.match(html, /URL\.revokeObjectURL\(workerUrl\)/, "worker object URL should be revoked after Worker creation");
 });
 
-test("visible row position lookups are cached", () => {
-  assert.match(html, /rowPositionMap:\s*new Map\(\)/, "missing visible row position map state");
-  assert.match(html, /function rebuildVisibleRowPositionMap\(/, "missing visible row position map builder");
-  assert.match(html, /state\.rowPositionMap\.set\(rowIndex,\s*position\)/, "row position map should store visible positions");
-  assert.match(html, /return state\.rowPositionMap\.get\(rowIndex\) \?\? -1;/, "row position lookup should use the cache");
-});
-
 test("custom paste refreshes row issues incrementally", () => {
   assert.match(html, /function appendRowIssues\(/, "missing per-row issue analyzer");
   assert.match(html, /function refreshIssuesAfterCellEdits\(/, "missing incremental edited-row issue refresh");
@@ -894,7 +887,7 @@ test("filtered export can split output into multiple part files", () => {
   assert.match(html, /exportFilteredCsv\(rowGroups\[partIndex\],\s*suffix,\s*options\)/, "CSV export should receive the current part rows");
   assert.match(html, /exportFilteredXlsx\(rowGroups\[partIndex\],\s*suffix,\s*options\)/, "XLSX export should receive the current part rows");
   assert.match(html, /当前筛选结果为空，未导出文件/, "empty filtered exports should tell the user nothing was exported");
-  assert.match(html, /getFilteredExportMatrix\(rowIndexes = state\.viewIndices\)/, "XLSX matrix helper should accept a row subset");
+  assert.match(html, /getFilteredExportMatrix\(rowIndexes = visibleRows\)/, "XLSX matrix helper should accept a row subset");
   assert.match(html, /exportSplitCountInput\.disabled\s*=\s*!state\.rows\.length/, "split input should be enabled only after data is loaded");
 });
 

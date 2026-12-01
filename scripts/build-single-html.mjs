@@ -35,6 +35,7 @@ const scriptSources = {
     "src/app/xlsx-zip.js",
     "src/app/dialogs.js",
     "src/app/filtering.js",
+    "src/app/visible-rows.js",
     "src/app/view-query.js",
     "src/app/profile.js",
     "src/app/table.js",

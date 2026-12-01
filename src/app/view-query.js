@@ -142,19 +142,6 @@ function runQueryInWorker(request) {
   return true;
 }
 
-function rebuildVisibleRowPositionMap() {
-  // 大文件模式不能给几百万行都建 Map，改为在 getVisibleRowPosition 里按需记忆少量查询结果。
-  state.largeRowPositionMemo = new Map();
-  if (isLargeDataMode()) {
-    state.rowPositionMap = new Map();
-    return;
-  }
-  state.rowPositionMap = new Map();
-  state.viewIndices.forEach((rowIndex, position) => {
-    state.rowPositionMap.set(rowIndex, position);
-  });
-}
-
 function computeViewSync(request = getViewQueryRequest()) {
   const getRow = (rowIndex) => state.rows[rowIndex];
   return runViewQuery(request, state.rows.length, getRow, (columnIndex) =>
@@ -162,13 +149,13 @@ function computeViewSync(request = getViewQueryRequest()) {
 }
 
 function applyQueryResult(result) {
-  state.viewIndices = result.viewIndices && typeof result.viewIndices.length === "number" ? result.viewIndices : [];
-  state.matchedRows = isLargeDataMode()
+  const indexed = isLargeDataMode();
+  visibleRows.replace(result.viewIndices, indexed);
+  state.matchedRows = indexed
     ? result.matchedRows && typeof result.matchedRows.length === "number" ? result.matchedRows : new Uint32Array()
     : new Set(Array.isArray(result.matchedRows) ? result.matchedRows : []);
-  rebuildVisibleRowPositionMap();
   normalizeSelectionForCurrentView();
-  els.rightStatus.textContent = `${state.viewIndices.length} / ${state.rows.length} 行 · ${state.headers.length} 列`;
+  els.rightStatus.textContent = `${visibleRows.length} / ${state.rows.length} 行 · ${state.headers.length} 列`;
   renderFilteredRowStats();
   renderColumnOverview();
   renderGrid();

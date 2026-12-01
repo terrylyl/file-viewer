@@ -31,17 +31,17 @@ function estimateExportRowBytes() {
   if (!visibleColumns.length) return 0;
   if (isLargeDataMode()) {
     const size = Number(state.file?.size || 0);
-    const rows = Number(state.largeData?.rowCount || state.viewIndices.length || 0);
+    const rows = Number(state.largeData?.rowCount || visibleRows.length || 0);
     return size > 0 && rows > 0 ? size / rows : 0;
   }
-  const sampleCount = Math.min(EXPORT_SIZE_SAMPLE_ROWS, state.viewIndices.length);
+  const sampleCount = Math.min(EXPORT_SIZE_SAMPLE_ROWS, visibleRows.length);
   if (!sampleCount) return 0;
-  const step = Math.max(1, Math.floor(state.viewIndices.length / sampleCount));
+  const step = Math.max(1, Math.floor(visibleRows.length / sampleCount));
   const encoder = new TextEncoder();
   let totalBytes = 0;
   let sampled = 0;
-  for (let position = 0; position < state.viewIndices.length && sampled < sampleCount; position += step) {
-    const row = state.rows[state.viewIndices[position]];
+  for (let position = 0; position < visibleRows.length && sampled < sampleCount; position += step) {
+    const row = state.rows[visibleRows.at(position)];
     if (!row) continue;
     const line = visibleColumns.map((col) => escapeCsv(row[col] || "")).join(",");
     // +2 是行尾的 CRLF，与 exportFilteredCsv 实际写出的一致
@@ -63,7 +63,7 @@ function getExportSplitPlan() {
 }
 
 function getExportSplitRanges() {
-  return resolveExportSplitRanges(getExportSplitPlan(), state.viewIndices.length);
+  return resolveExportSplitRanges(getExportSplitPlan(), visibleRows.length);
 }
 
 function getExportBaseName() {
@@ -90,7 +90,7 @@ function syncNeighbourRangeInputs(changedIndex) {
 
 // 自定义范围列表：每行一个「起始 / 结束 / 行数」，末尾一个删除按钮。
 function renderExportRangeRows() {
-  const totalRows = state.viewIndices.length;
+  const totalRows = visibleRows.length;
   els.exportSplitRanges.innerHTML = "";
   const editable = getExportSplitMode() === "custom";
   const ranges = editable ? state.exportCustomRanges : getExportSplitRanges();
@@ -151,7 +151,7 @@ function renderExportRangeRows() {
         index,
         edge,
         input.value,
-        state.viewIndices.length,
+        visibleRows.length,
         { linked: linkedEdge },
       );
       syncCount(state.exportCustomRanges[index].start, state.exportCustomRanges[index].end);
@@ -197,16 +197,16 @@ function setExportCustomRanges(ranges) {
 
 // 三个启发式按钮：把当前参数算出的范围灌进自定义列表，之后仍可逐行手改。
 function fillExportRangesEvenly() {
-  setExportCustomRanges(planEvenExportRanges(state.viewIndices.length, getExportSplitCount()));
+  setExportCustomRanges(planEvenExportRanges(visibleRows.length, getExportSplitCount()));
 }
 
 function fillExportRangesByRows() {
-  setExportCustomRanges(planExportRangesByRowsPerPart(state.viewIndices.length, getExportSplitRowsPerPart()));
+  setExportCustomRanges(planExportRangesByRowsPerPart(visibleRows.length, getExportSplitRowsPerPart()));
 }
 
 function fillExportRangesBySize() {
   const ranges = planExportRangesByTargetBytes(
-    state.viewIndices.length,
+    visibleRows.length,
     estimateExportRowBytes(),
     getExportSplitTargetBytes(),
   );
@@ -219,12 +219,12 @@ function fillExportRangesBySize() {
 }
 
 function repairExportRangeList() {
-  setExportCustomRanges(repairExportRanges(state.exportCustomRanges, state.viewIndices.length));
+  setExportCustomRanges(repairExportRanges(state.exportCustomRanges, visibleRows.length));
 }
 
 // 「在第 N 行后切分」：把 4000 拆成 500 + 3500 只需要这一步。
 function cutExportRangeAtRow() {
-  const totalRows = state.viewIndices.length;
+  const totalRows = visibleRows.length;
   const cut = Math.floor(Number(els.exportSplitCutInput.value));
   const next = splitExportRangeAt(state.exportCustomRanges, cut, totalRows);
   if (!next) {
@@ -241,7 +241,7 @@ function cutExportRangeAtRow() {
 // 「再切一份」：覆盖不全时先补上没被覆盖的尾巴，否则把最后一份对半切。
 // 以前是追加一个 `{总行数, 总行数}` 的单行范围，和前一份重叠，一按就报错。
 function addExportRange() {
-  const totalRows = state.viewIndices.length;
+  const totalRows = visibleRows.length;
   const ranges = clampExportRanges(state.exportCustomRanges, totalRows);
   const covered = ranges.reduce((max, range) => Math.max(max, range.end), 0);
   if (covered < totalRows) {
@@ -260,7 +260,7 @@ function addExportRange() {
 
 function syncExportSplitControls() {
   const mode = getExportSplitMode();
-  const hasRows = state.viewIndices.length > 0;
+  const hasRows = visibleRows.length > 0;
   els.exportSplitCountLabel.hidden = mode !== "count";
   els.exportSplitRowsLabel.hidden = mode !== "rows";
   els.exportSplitSizeLabel.hidden = mode !== "size";
@@ -270,7 +270,7 @@ function syncExportSplitControls() {
   els.exportAddRangeButton.hidden = mode !== "custom";
   els.exportSplitCutInput.disabled = !hasRows;
   els.exportSplitCutButton.disabled = !hasRows;
-  els.exportSplitCutInput.max = String(Math.max(1, state.viewIndices.length - 1));
+  els.exportSplitCutInput.max = String(Math.max(1, visibleRows.length - 1));
   els.exportSplitModeSelect.disabled = !hasRows;
   els.exportSplitCountInput.disabled = !hasRows;
   els.exportSplitRowsInput.disabled = !hasRows;
@@ -278,7 +278,7 @@ function syncExportSplitControls() {
 }
 
 function updateExportPanel(options = {}) {
-  const rowCount = state.viewIndices.length;
+  const rowCount = visibleRows.length;
   const columnCount = getVisibleColumnIndexes().length;
   const format = els.exportFormatSelect.value.toUpperCase();
   const mode = getExportSplitMode();
@@ -334,7 +334,7 @@ function openExportPopover(anchor = els.exportMenuButton) {
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
   // 视图行数会随筛选变化，每次打开都把越界的自定义范围裁回来；空列表先播一整段。
-  const totalRows = state.viewIndices.length;
+  const totalRows = visibleRows.length;
   state.exportCustomRanges = state.exportCustomRanges.length
     ? clampExportRanges(state.exportCustomRanges, totalRows)
     : (totalRows ? [{ start: 1, end: totalRows }] : []);
@@ -353,10 +353,10 @@ function openExportPopover(anchor = els.exportMenuButton) {
 // 范围是视图内行序号（1 起含两端），这里换成真正的 row index 批次。
 // 拆分策略的唯一出口：导出管线只认"给我一批行号"，因此改这里就够了。
 function getFilteredExportRowGroups() {
-  if (!state.viewIndices.length) return [];
+  if (!visibleRows.length) return [];
   const ranges = getExportSplitRanges();
   return ranges
-    .map((range) => Array.from(state.viewIndices).slice(range.start - 1, range.end))
+    .map((range) => visibleRows.slice(range.start - 1, range.end))
     .filter((group) => group.length);
 }
 
@@ -369,7 +369,7 @@ function ensureExportDataset(isCurrentDataset) {
   if (!isCurrentDataset()) throw new Error("数据集已更换，导出已中止");
 }
 
-async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", options = {}) {
+async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options = {}) {
   if (!state.rows.length) return;
   const isCurrentDataset = captureExportDataset();
   const visibleColumns = getVisibleColumnIndexes();
@@ -430,7 +430,7 @@ async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", op
   return true;
 }
 
-function getFilteredExportMatrix(rowIndexes = state.viewIndices) {
+function getFilteredExportMatrix(rowIndexes = visibleRows) {
   const visibleColumns = getVisibleColumnIndexes();
   const matrix = [visibleColumns.map((col) => state.headers[col])];
   for (const rowIndex of rowIndexes) {
@@ -440,7 +440,7 @@ function getFilteredExportMatrix(rowIndexes = state.viewIndices) {
   return matrix;
 }
 
-async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", options = {}) {
+async function exportFilteredXlsx(rowIndexes = visibleRows, suffix = "", options = {}) {
   if (!state.rows.length) return;
   const isCurrentDataset = captureExportDataset();
   if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {

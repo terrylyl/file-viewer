@@ -273,9 +273,6 @@ const state = {
   // 探测判错时要能手动重来，所以留着原始 File；只对文本表格路径有意义。
   sourceTextFile: null,
   sourceJsonFile: null,
-  viewIndices: [],
-  rowPositionMap: new Map(),
-  largeRowPositionMemo: new Map(),
   matchedRows: new Set(),
   visibleColumns: [],
   columnOrder: [],

@@ -37,7 +37,7 @@ async function getSelectionCopyPayload() {
     plainRows.push(headers.map(formatPlainClipboardCell).join("\t"));
     htmlRows.push(buildClipboardHtmlRow(headers, "th"));
   }
-  const selectedRowIndexes = state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
+  const selectedRowIndexes = visibleRows.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
   if (isLargeDataMode() && !canRunLargeExpensiveOperation() && selectedRowIndexes.length > LARGE_CLIPBOARD_MAX_ROWS) {
     throw new Error(`超大文件一次最多复制 ${LARGE_CLIPBOARD_MAX_ROWS} 行；请缩小选区或使用流式 CSV 导出`);
   }
@@ -45,7 +45,7 @@ async function getSelectionCopyPayload() {
   for (let rowPosition = endpoints.startRowPosition; rowPosition <= endpoints.endRowPosition; rowPosition += 1) {
     const row = largeRows
       ? largeRows[rowPosition - endpoints.startRowPosition]
-      : getDataRow(state.viewIndices[rowPosition]);
+      : getDataRow(visibleRows.at(rowPosition));
     const cells = columns.map((columnIndex) => row?.[columnIndex] || "");
     plainRows.push(cells.map(formatPlainClipboardCell).join("\t"));
     htmlRows.push(buildClipboardHtmlRow(cells));
@@ -224,7 +224,7 @@ function pasteClipboardTextIntoSelection(text) {
   }
 
   const visibleColumns = getVisibleColumnIndexes();
-  const startRowPosition = getVisibleRowPosition(state.selected.rowIndex);
+  const startRowPosition = visibleRows.positionOf(state.selected.rowIndex);
   const startColumnPosition = visibleColumns.indexOf(state.selected.columnIndex);
   if (startRowPosition < 0 || startColumnPosition < 0) {
     els.leftStatus.textContent = "当前选区不可粘贴";
@@ -242,7 +242,7 @@ function pasteClipboardTextIntoSelection(text) {
     return true;
   }
 
-  const writableRowCount = Math.min(pastedRows.length, state.viewIndices.length - startRowPosition);
+  const writableRowCount = Math.min(pastedRows.length, visibleRows.length - startRowPosition);
   if (writableRowCount <= 0) {
     els.leftStatus.textContent = "粘贴区域超出当前可见行";
     return true;
@@ -251,14 +251,14 @@ function pasteClipboardTextIntoSelection(text) {
   const anchor = { ...state.selected };
   const cells = [];
   for (let rowOffset = 0; rowOffset < writableRowCount; rowOffset += 1) {
-    const rowIndex = state.viewIndices[startRowPosition + rowOffset];
+    const rowIndex = visibleRows.at(startRowPosition + rowOffset);
     for (let columnOffset = 0; columnOffset < pastedColumnCount; columnOffset += 1) {
       const columnIndex = targetColumns[columnOffset];
       const nextValue = String(pastedRows[rowOffset]?.[columnOffset] ?? "");
       cells.push({ rowIndex, columnIndex, nextValue });
     }
   }
-  const endRowIndex = state.viewIndices[startRowPosition + writableRowCount - 1];
+  const endRowIndex = visibleRows.at(startRowPosition + writableRowCount - 1);
   const endColumnIndex = targetColumns[targetColumns.length - 1];
   const applyValues = (previousValues) => {
     const changes = [];

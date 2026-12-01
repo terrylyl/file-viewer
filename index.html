@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-nXf3Bs61Qa2jWY8m07Mg1V1yfv/mBwQ7IRHb0KlYHtg='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-7S42aAP7dr4GWcJk0njSRxbIc0cBQHTx35rAMYNsj8k='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12104,9 +12104,6 @@ self.onmessage = (event) => {
         // 探测判错时要能手动重来，所以留着原始 File；只对文本表格路径有意义。
         sourceTextFile: null,
         sourceJsonFile: null,
-        viewIndices: [],
-        rowPositionMap: new Map(),
-        largeRowPositionMemo: new Map(),
         matchedRows: new Set(),
         visibleColumns: [],
         columnOrder: [],
@@ -13746,7 +13743,7 @@ self.onmessage = (event) => {
         ]).size;
         const searchActive = Boolean(els.searchInput.value && els.matchedOnlyInput.checked);
         const rowWindowActive = normalizeRowWindow(state.rowWindow).mode !== "all";
-        const parts = [`${state.viewIndices.length.toLocaleString()} / ${state.rows.length.toLocaleString()} 行`];
+        const parts = [`${visibleRows.length.toLocaleString()} / ${state.rows.length.toLocaleString()} 行`];
         if (filterCount) parts.push(`${filterCount} 列筛选`);
         if (searchActive) parts.push("搜索筛选");
         if (hiddenCount) parts.push(`排除 ${hiddenCount.toLocaleString()} 行`);
@@ -13777,7 +13774,7 @@ self.onmessage = (event) => {
       function getSelectedRowIndexes() {
         const endpoints = getSelectionEndpoints();
         if (!endpoints) return [];
-        return state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
+        return visibleRows.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
       }
 
       function excludeSelectedRows() {
@@ -13920,6 +13917,38 @@ self.onmessage = (event) => {
         recomputeView();
         if (els.rowFilterPopover.classList.contains("open")) syncRowFilterControls();
       }
+
+      const visibleRows = (() => {
+        let indices = [];
+        let indexed = false;
+        let positions = new Map();
+
+        function replace(nextIndices, useIndexedStorage) {
+          indices = nextIndices && typeof nextIndices.length === "number" ? nextIndices : [];
+          indexed = useIndexedStorage;
+          positions = new Map();
+          if (!indexed) indices.forEach((rowIndex, position) => positions.set(rowIndex, position));
+        }
+
+        function positionOf(rowIndex) {
+          const cached = positions.get(rowIndex);
+          if (cached !== undefined) return cached;
+          if (!indexed) return -1;
+          // 索引视图可能有数百万行，只记忆选区、焦点等少量按行号发起的查询。
+          const position = indices.indexOf(rowIndex);
+          positions.set(rowIndex, position);
+          return position;
+        }
+
+        return Object.freeze({
+          replace,
+          positionOf,
+          get length() { return indices.length; },
+          at(position) { return indices[position]; },
+          slice(start, end) { return indices.slice(start, end); },
+          [Symbol.iterator]() { return indices[Symbol.iterator](); },
+        });
+      })();
 
       function terminateQueryWorker() {
         state.queryToken += 1;
@@ -14065,19 +14094,6 @@ self.onmessage = (event) => {
         return true;
       }
 
-      function rebuildVisibleRowPositionMap() {
-        // 大文件模式不能给几百万行都建 Map，改为在 getVisibleRowPosition 里按需记忆少量查询结果。
-        state.largeRowPositionMemo = new Map();
-        if (isLargeDataMode()) {
-          state.rowPositionMap = new Map();
-          return;
-        }
-        state.rowPositionMap = new Map();
-        state.viewIndices.forEach((rowIndex, position) => {
-          state.rowPositionMap.set(rowIndex, position);
-        });
-      }
-
       function computeViewSync(request = getViewQueryRequest()) {
         const getRow = (rowIndex) => state.rows[rowIndex];
         return runViewQuery(request, state.rows.length, getRow, (columnIndex) =>
@@ -14085,13 +14101,13 @@ self.onmessage = (event) => {
       }
 
       function applyQueryResult(result) {
-        state.viewIndices = result.viewIndices && typeof result.viewIndices.length === "number" ? result.viewIndices : [];
-        state.matchedRows = isLargeDataMode()
+        const indexed = isLargeDataMode();
+        visibleRows.replace(result.viewIndices, indexed);
+        state.matchedRows = indexed
           ? result.matchedRows && typeof result.matchedRows.length === "number" ? result.matchedRows : new Uint32Array()
           : new Set(Array.isArray(result.matchedRows) ? result.matchedRows : []);
-        rebuildVisibleRowPositionMap();
         normalizeSelectionForCurrentView();
-        els.rightStatus.textContent = `${state.viewIndices.length} / ${state.rows.length} 行 · ${state.headers.length} 列`;
+        els.rightStatus.textContent = `${visibleRows.length} / ${state.rows.length} 行 · ${state.headers.length} 列`;
         renderFilteredRowStats();
         renderColumnOverview();
         renderGrid();
@@ -14665,21 +14681,6 @@ self.onmessage = (event) => {
         rememberCellRender(options.cacheKey, container);
       }
 
-      function getVisibleRowPosition(rowIndex) {
-        if (!isLargeDataMode()) return state.rowPositionMap.get(rowIndex) ?? -1;
-        // 视口渲染会把已知的 rowPosition 直接传下去；这里只服务选区端点之类的零散查询，
-        // 记忆结果避免每次渲染都在几百万行的 viewIndices 上重新 indexOf。
-        const cached = state.largeRowPositionMemo.get(rowIndex);
-        if (cached !== undefined) return cached;
-        const position = state.viewIndices.indexOf(rowIndex);
-        state.largeRowPositionMemo.set(rowIndex, position);
-        return position;
-      }
-
-      function isRowInCurrentView(rowIndex) {
-        return isLargeDataMode() ? state.viewIndices.includes(rowIndex) : state.rowPositionMap.has(rowIndex);
-      }
-
       function isMatchedRow(rowIndex) {
         if (!isLargeDataMode()) return state.matchedRows.has(rowIndex);
         const matches = state.matchedRows;
@@ -14700,28 +14701,28 @@ self.onmessage = (event) => {
 
       function getFirstVisibleCell() {
         const columns = getVisibleColumnIndexes();
-        if (!state.viewIndices.length || !columns.length) return null;
-        return { rowIndex: state.viewIndices[0], columnIndex: columns[0] };
+        if (!visibleRows.length || !columns.length) return null;
+        return { rowIndex: visibleRows.at(0), columnIndex: columns[0] };
       }
 
       function getSelectionEndpoints(range = state.selectionRange) {
         if (!range) return null;
         const columns = getVisibleColumnIndexes();
-        if (!state.viewIndices.length || !columns.length) return null;
+        if (!visibleRows.length || !columns.length) return null;
         if (range.type === "all") {
           return {
             startRowPosition: 0,
-            endRowPosition: state.viewIndices.length - 1,
+            endRowPosition: visibleRows.length - 1,
             startColumnPosition: 0,
             endColumnPosition: columns.length - 1,
           };
         }
-        const anchorRowPosition = range.anchorRowIndex == null ? 0 : getVisibleRowPosition(range.anchorRowIndex);
-        const focusRowPosition = range.focusRowIndex == null ? state.viewIndices.length - 1 : getVisibleRowPosition(range.focusRowIndex);
+        const anchorRowPosition = range.anchorRowIndex == null ? 0 : visibleRows.positionOf(range.anchorRowIndex);
+        const focusRowPosition = range.focusRowIndex == null ? visibleRows.length - 1 : visibleRows.positionOf(range.focusRowIndex);
         const anchorColumnPosition = range.anchorColumnIndex == null ? 0 : getVisibleColumnPosition(range.anchorColumnIndex);
         const focusColumnPosition = range.focusColumnIndex == null ? columns.length - 1 : getVisibleColumnPosition(range.focusColumnIndex);
         const rowA = range.type === "columns" ? 0 : anchorRowPosition;
-        const rowB = range.type === "columns" ? state.viewIndices.length - 1 : focusRowPosition;
+        const rowB = range.type === "columns" ? visibleRows.length - 1 : focusRowPosition;
         const colA = range.type === "rows" ? 0 : anchorColumnPosition;
         const colB = range.type === "rows" ? columns.length - 1 : focusColumnPosition;
         if (rowA < 0 || rowB < 0 || colA < 0 || colB < 0) return null;
@@ -14737,7 +14738,7 @@ self.onmessage = (event) => {
       // 否则每个 cell 都会重算一次选区端点，大文件模式下退化成 O(可见 cell 数 × 视图行数)。
       function isCellInSelection(rowIndex, columnIndex, endpoints = getSelectionEndpoints(), knownRowPosition = null, knownColumnPosition = null) {
         if (!endpoints) return false;
-        const rowPosition = knownRowPosition == null ? getVisibleRowPosition(rowIndex) : knownRowPosition;
+        const rowPosition = knownRowPosition == null ? visibleRows.positionOf(rowIndex) : knownRowPosition;
         const columnPosition = knownColumnPosition == null ? getVisibleColumnPosition(columnIndex) : knownColumnPosition;
         return (
           rowPosition >= endpoints.startRowPosition &&
@@ -14749,7 +14750,7 @@ self.onmessage = (event) => {
 
       function isRowInSelection(rowIndex, endpoints = getSelectionEndpoints(), knownRowPosition = null) {
         if (!endpoints) return false;
-        const rowPosition = knownRowPosition == null ? getVisibleRowPosition(rowIndex) : knownRowPosition;
+        const rowPosition = knownRowPosition == null ? visibleRows.positionOf(rowIndex) : knownRowPosition;
         return rowPosition >= endpoints.startRowPosition && rowPosition <= endpoints.endRowPosition;
       }
 
@@ -14819,7 +14820,7 @@ self.onmessage = (event) => {
       }
 
       function selectColumnRange(anchorColumnIndex, focusColumnIndex, options = {}) {
-        const rowIndex = state.selected?.rowIndex ?? state.viewIndices[0] ?? 0;
+        const rowIndex = state.selected?.rowIndex ?? visibleRows.at(0) ?? 0;
         if (!setSelection(
           { type: "columns", anchorRowIndex: rowIndex, anchorColumnIndex, focusRowIndex: rowIndex, focusColumnIndex },
           { rowIndex, columnIndex: focusColumnIndex },
@@ -14837,7 +14838,7 @@ self.onmessage = (event) => {
         const first = getFirstVisibleCell();
         if (!first) return;
         const columns = getVisibleColumnIndexes();
-        const last = { rowIndex: state.viewIndices[state.viewIndices.length - 1], columnIndex: columns[columns.length - 1] };
+        const last = { rowIndex: visibleRows.at(visibleRows.length - 1), columnIndex: columns[columns.length - 1] };
         if (!setSelection(
           { type: "all", anchorRowIndex: first.rowIndex, anchorColumnIndex: first.columnIndex, focusRowIndex: last.rowIndex, focusColumnIndex: last.columnIndex },
           first,
@@ -14874,7 +14875,7 @@ self.onmessage = (event) => {
         }
         if (
           !state.selected ||
-          !isRowInCurrentView(state.selected.rowIndex) ||
+          visibleRows.positionOf(state.selected.rowIndex) < 0 ||
           !columns.includes(state.selected.columnIndex)
         ) {
           state.selected = first;
@@ -14885,7 +14886,7 @@ self.onmessage = (event) => {
       }
 
       function ensureCellVisible(rowIndex, columnIndex) {
-        const rowPosition = getVisibleRowPosition(rowIndex);
+        const rowPosition = visibleRows.positionOf(rowIndex);
         const visibleColumns = getVisibleColumnIndexes();
         const columnPosition = visibleColumns.indexOf(columnIndex);
         if (rowPosition < 0 || columnPosition < 0) return;
@@ -14918,15 +14919,15 @@ self.onmessage = (event) => {
         const delta = deltas[event.key];
         if (!delta) return false;
         const columns = getVisibleColumnIndexes();
-        if (!state.viewIndices.length || !columns.length) return true;
+        if (!visibleRows.length || !columns.length) return true;
         const current = state.selected || getFirstVisibleCell();
-        let rowPosition = getVisibleRowPosition(current.rowIndex);
+        let rowPosition = visibleRows.positionOf(current.rowIndex);
         let columnPosition = columns.indexOf(current.columnIndex);
         if (rowPosition < 0) rowPosition = 0;
         if (columnPosition < 0) columnPosition = 0;
-        rowPosition = Math.max(0, Math.min(state.viewIndices.length - 1, rowPosition + delta[0]));
+        rowPosition = Math.max(0, Math.min(visibleRows.length - 1, rowPosition + delta[0]));
         columnPosition = Math.max(0, Math.min(columns.length - 1, columnPosition + delta[1]));
-        const next = { rowIndex: state.viewIndices[rowPosition], columnIndex: columns[columnPosition] };
+        const next = { rowIndex: visibleRows.at(rowPosition), columnIndex: columns[columnPosition] };
         if (event.shiftKey) {
           const anchor = state.selectionAnchor || current || next;
           selectCellRange(anchor.rowIndex, anchor.columnIndex, next.rowIndex, next.columnIndex, { preserveAnchor: true });
@@ -15042,10 +15043,10 @@ self.onmessage = (event) => {
           cell.draggable = false;
           cell.dataset.column = String(col);
           cell.addEventListener("mousedown", (event) =>
-            startSelectionDrag("column", state.selected?.rowIndex ?? state.viewIndices[0] ?? 0, col, event),
+            startSelectionDrag("column", state.selected?.rowIndex ?? visibleRows.at(0) ?? 0, col, event),
           );
           cell.addEventListener("mouseenter", () =>
-            updateSelectionDrag("column", state.selected?.rowIndex ?? state.viewIndices[0] ?? 0, col),
+            updateSelectionDrag("column", state.selected?.rowIndex ?? visibleRows.at(0) ?? 0, col),
           );
 
           const button = document.createElement("button");
@@ -15146,7 +15147,7 @@ self.onmessage = (event) => {
         const scrollTop = els.gridViewport.scrollTop;
         const viewportHeight = els.gridViewport.clientHeight || 1;
         const rowHeight = getCurrentRowHeight();
-        const totalRows = state.viewIndices.length;
+        const totalRows = visibleRows.length;
         const headerHeight = getCurrentHeaderHeight();
         const start = Math.max(0, Math.floor(Math.max(0, scrollTop - headerHeight) / rowHeight) - 8);
         const end = Math.min(totalRows, Math.ceil((Math.max(0, scrollTop - headerHeight) + viewportHeight) / rowHeight) + 10);
@@ -15162,7 +15163,7 @@ self.onmessage = (event) => {
         els.rowLayer.innerHTML = "";
 
         for (let virtualIndex = start; virtualIndex < end; virtualIndex += 1) {
-          const rowIndex = state.viewIndices[virtualIndex];
+          const rowIndex = visibleRows.at(virtualIndex);
           const row = getDisplayRow(rowIndex);
           if (!row && isLargeDataMode()) missingRows.push(rowIndex);
           const hit = isMatchedRow(rowIndex);
@@ -16336,7 +16337,7 @@ self.onmessage = (event) => {
           plainRows.push(headers.map(formatPlainClipboardCell).join("\t"));
           htmlRows.push(buildClipboardHtmlRow(headers, "th"));
         }
-        const selectedRowIndexes = state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
+        const selectedRowIndexes = visibleRows.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
         if (isLargeDataMode() && !canRunLargeExpensiveOperation() && selectedRowIndexes.length > LARGE_CLIPBOARD_MAX_ROWS) {
           throw new Error(`超大文件一次最多复制 ${LARGE_CLIPBOARD_MAX_ROWS} 行；请缩小选区或使用流式 CSV 导出`);
         }
@@ -16344,7 +16345,7 @@ self.onmessage = (event) => {
         for (let rowPosition = endpoints.startRowPosition; rowPosition <= endpoints.endRowPosition; rowPosition += 1) {
           const row = largeRows
             ? largeRows[rowPosition - endpoints.startRowPosition]
-            : getDataRow(state.viewIndices[rowPosition]);
+            : getDataRow(visibleRows.at(rowPosition));
           const cells = columns.map((columnIndex) => row?.[columnIndex] || "");
           plainRows.push(cells.map(formatPlainClipboardCell).join("\t"));
           htmlRows.push(buildClipboardHtmlRow(cells));
@@ -16523,7 +16524,7 @@ self.onmessage = (event) => {
         }
 
         const visibleColumns = getVisibleColumnIndexes();
-        const startRowPosition = getVisibleRowPosition(state.selected.rowIndex);
+        const startRowPosition = visibleRows.positionOf(state.selected.rowIndex);
         const startColumnPosition = visibleColumns.indexOf(state.selected.columnIndex);
         if (startRowPosition < 0 || startColumnPosition < 0) {
           els.leftStatus.textContent = "当前选区不可粘贴";
@@ -16541,7 +16542,7 @@ self.onmessage = (event) => {
           return true;
         }
 
-        const writableRowCount = Math.min(pastedRows.length, state.viewIndices.length - startRowPosition);
+        const writableRowCount = Math.min(pastedRows.length, visibleRows.length - startRowPosition);
         if (writableRowCount <= 0) {
           els.leftStatus.textContent = "粘贴区域超出当前可见行";
           return true;
@@ -16550,14 +16551,14 @@ self.onmessage = (event) => {
         const anchor = { ...state.selected };
         const cells = [];
         for (let rowOffset = 0; rowOffset < writableRowCount; rowOffset += 1) {
-          const rowIndex = state.viewIndices[startRowPosition + rowOffset];
+          const rowIndex = visibleRows.at(startRowPosition + rowOffset);
           for (let columnOffset = 0; columnOffset < pastedColumnCount; columnOffset += 1) {
             const columnIndex = targetColumns[columnOffset];
             const nextValue = String(pastedRows[rowOffset]?.[columnOffset] ?? "");
             cells.push({ rowIndex, columnIndex, nextValue });
           }
         }
-        const endRowIndex = state.viewIndices[startRowPosition + writableRowCount - 1];
+        const endRowIndex = visibleRows.at(startRowPosition + writableRowCount - 1);
         const endColumnIndex = targetColumns[targetColumns.length - 1];
         const applyValues = (previousValues) => {
           const changes = [];
@@ -17238,7 +17239,7 @@ self.onmessage = (event) => {
         }
 
         function hideFilteredRows() {
-          excludeRows(state.viewIndices, "当前结果");
+          excludeRows(visibleRows, "当前结果");
           close();
         }
 
@@ -18601,17 +18602,17 @@ self.onmessage = (event) => {
         if (!visibleColumns.length) return 0;
         if (isLargeDataMode()) {
           const size = Number(state.file?.size || 0);
-          const rows = Number(state.largeData?.rowCount || state.viewIndices.length || 0);
+          const rows = Number(state.largeData?.rowCount || visibleRows.length || 0);
           return size > 0 && rows > 0 ? size / rows : 0;
         }
-        const sampleCount = Math.min(EXPORT_SIZE_SAMPLE_ROWS, state.viewIndices.length);
+        const sampleCount = Math.min(EXPORT_SIZE_SAMPLE_ROWS, visibleRows.length);
         if (!sampleCount) return 0;
-        const step = Math.max(1, Math.floor(state.viewIndices.length / sampleCount));
+        const step = Math.max(1, Math.floor(visibleRows.length / sampleCount));
         const encoder = new TextEncoder();
         let totalBytes = 0;
         let sampled = 0;
-        for (let position = 0; position < state.viewIndices.length && sampled < sampleCount; position += step) {
-          const row = state.rows[state.viewIndices[position]];
+        for (let position = 0; position < visibleRows.length && sampled < sampleCount; position += step) {
+          const row = state.rows[visibleRows.at(position)];
           if (!row) continue;
           const line = visibleColumns.map((col) => escapeCsv(row[col] || "")).join(",");
           // +2 是行尾的 CRLF，与 exportFilteredCsv 实际写出的一致
@@ -18633,7 +18634,7 @@ self.onmessage = (event) => {
       }
 
       function getExportSplitRanges() {
-        return resolveExportSplitRanges(getExportSplitPlan(), state.viewIndices.length);
+        return resolveExportSplitRanges(getExportSplitPlan(), visibleRows.length);
       }
 
       function getExportBaseName() {
@@ -18660,7 +18661,7 @@ self.onmessage = (event) => {
 
       // 自定义范围列表：每行一个「起始 / 结束 / 行数」，末尾一个删除按钮。
       function renderExportRangeRows() {
-        const totalRows = state.viewIndices.length;
+        const totalRows = visibleRows.length;
         els.exportSplitRanges.innerHTML = "";
         const editable = getExportSplitMode() === "custom";
         const ranges = editable ? state.exportCustomRanges : getExportSplitRanges();
@@ -18721,7 +18722,7 @@ self.onmessage = (event) => {
               index,
               edge,
               input.value,
-              state.viewIndices.length,
+              visibleRows.length,
               { linked: linkedEdge },
             );
             syncCount(state.exportCustomRanges[index].start, state.exportCustomRanges[index].end);
@@ -18767,16 +18768,16 @@ self.onmessage = (event) => {
 
       // 三个启发式按钮：把当前参数算出的范围灌进自定义列表，之后仍可逐行手改。
       function fillExportRangesEvenly() {
-        setExportCustomRanges(planEvenExportRanges(state.viewIndices.length, getExportSplitCount()));
+        setExportCustomRanges(planEvenExportRanges(visibleRows.length, getExportSplitCount()));
       }
 
       function fillExportRangesByRows() {
-        setExportCustomRanges(planExportRangesByRowsPerPart(state.viewIndices.length, getExportSplitRowsPerPart()));
+        setExportCustomRanges(planExportRangesByRowsPerPart(visibleRows.length, getExportSplitRowsPerPart()));
       }
 
       function fillExportRangesBySize() {
         const ranges = planExportRangesByTargetBytes(
-          state.viewIndices.length,
+          visibleRows.length,
           estimateExportRowBytes(),
           getExportSplitTargetBytes(),
         );
@@ -18789,12 +18790,12 @@ self.onmessage = (event) => {
       }
 
       function repairExportRangeList() {
-        setExportCustomRanges(repairExportRanges(state.exportCustomRanges, state.viewIndices.length));
+        setExportCustomRanges(repairExportRanges(state.exportCustomRanges, visibleRows.length));
       }
 
       // 「在第 N 行后切分」：把 4000 拆成 500 + 3500 只需要这一步。
       function cutExportRangeAtRow() {
-        const totalRows = state.viewIndices.length;
+        const totalRows = visibleRows.length;
         const cut = Math.floor(Number(els.exportSplitCutInput.value));
         const next = splitExportRangeAt(state.exportCustomRanges, cut, totalRows);
         if (!next) {
@@ -18811,7 +18812,7 @@ self.onmessage = (event) => {
       // 「再切一份」：覆盖不全时先补上没被覆盖的尾巴，否则把最后一份对半切。
       // 以前是追加一个 `{总行数, 总行数}` 的单行范围，和前一份重叠，一按就报错。
       function addExportRange() {
-        const totalRows = state.viewIndices.length;
+        const totalRows = visibleRows.length;
         const ranges = clampExportRanges(state.exportCustomRanges, totalRows);
         const covered = ranges.reduce((max, range) => Math.max(max, range.end), 0);
         if (covered < totalRows) {
@@ -18830,7 +18831,7 @@ self.onmessage = (event) => {
 
       function syncExportSplitControls() {
         const mode = getExportSplitMode();
-        const hasRows = state.viewIndices.length > 0;
+        const hasRows = visibleRows.length > 0;
         els.exportSplitCountLabel.hidden = mode !== "count";
         els.exportSplitRowsLabel.hidden = mode !== "rows";
         els.exportSplitSizeLabel.hidden = mode !== "size";
@@ -18840,7 +18841,7 @@ self.onmessage = (event) => {
         els.exportAddRangeButton.hidden = mode !== "custom";
         els.exportSplitCutInput.disabled = !hasRows;
         els.exportSplitCutButton.disabled = !hasRows;
-        els.exportSplitCutInput.max = String(Math.max(1, state.viewIndices.length - 1));
+        els.exportSplitCutInput.max = String(Math.max(1, visibleRows.length - 1));
         els.exportSplitModeSelect.disabled = !hasRows;
         els.exportSplitCountInput.disabled = !hasRows;
         els.exportSplitRowsInput.disabled = !hasRows;
@@ -18848,7 +18849,7 @@ self.onmessage = (event) => {
       }
 
       function updateExportPanel(options = {}) {
-        const rowCount = state.viewIndices.length;
+        const rowCount = visibleRows.length;
         const columnCount = getVisibleColumnIndexes().length;
         const format = els.exportFormatSelect.value.toUpperCase();
         const mode = getExportSplitMode();
@@ -18904,7 +18905,7 @@ self.onmessage = (event) => {
         els.columnsPopover.classList.remove("open");
         els.columnsButton.setAttribute("aria-expanded", "false");
         // 视图行数会随筛选变化，每次打开都把越界的自定义范围裁回来；空列表先播一整段。
-        const totalRows = state.viewIndices.length;
+        const totalRows = visibleRows.length;
         state.exportCustomRanges = state.exportCustomRanges.length
           ? clampExportRanges(state.exportCustomRanges, totalRows)
           : (totalRows ? [{ start: 1, end: totalRows }] : []);
@@ -18923,10 +18924,10 @@ self.onmessage = (event) => {
       // 范围是视图内行序号（1 起含两端），这里换成真正的 row index 批次。
       // 拆分策略的唯一出口：导出管线只认"给我一批行号"，因此改这里就够了。
       function getFilteredExportRowGroups() {
-        if (!state.viewIndices.length) return [];
+        if (!visibleRows.length) return [];
         const ranges = getExportSplitRanges();
         return ranges
-          .map((range) => Array.from(state.viewIndices).slice(range.start - 1, range.end))
+          .map((range) => visibleRows.slice(range.start - 1, range.end))
           .filter((group) => group.length);
       }
 
@@ -18939,7 +18940,7 @@ self.onmessage = (event) => {
         if (!isCurrentDataset()) throw new Error("数据集已更换，导出已中止");
       }
 
-      async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", options = {}) {
+      async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options = {}) {
         if (!state.rows.length) return;
         const isCurrentDataset = captureExportDataset();
         const visibleColumns = getVisibleColumnIndexes();
@@ -19000,7 +19001,7 @@ self.onmessage = (event) => {
         return true;
       }
 
-      function getFilteredExportMatrix(rowIndexes = state.viewIndices) {
+      function getFilteredExportMatrix(rowIndexes = visibleRows) {
         const visibleColumns = getVisibleColumnIndexes();
         const matrix = [visibleColumns.map((col) => state.headers[col])];
         for (const rowIndex of rowIndexes) {
@@ -19010,7 +19011,7 @@ self.onmessage = (event) => {
         return matrix;
       }
 
-      async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", options = {}) {
+      async function exportFilteredXlsx(rowIndexes = visibleRows, suffix = "", options = {}) {
         if (!state.rows.length) return;
         const isCurrentDataset = captureExportDataset();
         if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {

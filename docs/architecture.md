@@ -35,6 +35,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/dialogs.js`: managed dialog open/close, focus trapping, and outside-interaction detection.
 - `src/app/filtering.js`: column-filter state, unique values, hidden rows, the row window, and the active-filter UI.
 - `src/app/view-query.js`: view recomputation — builds the request, drives the query Worker, falls back to the main thread, applies the result.
+- `src/app/visible-rows.js` 管理查询结果的可见行顺序，以及普通和索引模式的行位置缓存。
 - `src/app/profile.js`: column-profile requests, cache rendering, detail-panel mode switching, and profile filter actions.
 - `src/app/table.js`: cell rendering, selection, and virtualized grid rendering.
 - `src/app/resize.js`: column, modal, and detail-panel resize interactions.
@@ -189,7 +190,7 @@ Important `state` groups:
 | --- | --- | --- |
 | Dataset | `headers`, `originalHeaders`, `rows`, `rowChunks`, `issues`, `cellMeta`, `file` | Canonical table data and metadata. |
 | Excel | `excelWorker`, `excelSheetNames`, `activeSheetName`, `xlsxConversion` | The Worker owns SheetJS and workbook state; the main thread never retains a SheetJS workbook. |
-| View | `viewIndices`, `rowPositionMap`, `matchedRows`, `visibleColumns`, `columnOrder`, `columnWidths`, `hiddenRows`, `sort`, `rowWindow` | Defines which rows/columns are visible, ordered, excluded, and finally sliced. |
+| View | `visibleRows`, `matchedRows`, `visibleColumns`, `columnOrder`, `columnWidths`, `hiddenRows`, `sort`, `rowWindow` | 查询协调层发布可见行，`visibleRows` 拥有顺序及位置索引。其他模块按位置、区间或迭代读取。 |
 | Filtering | `columnFilters`, `duplicateFilters`, `columnValueCache`, `columnValuePending`, `columnValueTokens`, `columnValueTokenCounter` | 已提交的过滤条件和异步列值缓存。活动列与菜单搜索草稿由 `columnFilterMenu` 私有管理。 |
 | Editing | `selected`, `cellEdit`, `editedCells`, `manualHighlights`, `undoStack`, `redoStack` | Cell editing, highlight state, and undo/redo history. |
 | Recovery | `datasetRecoveryKey`, `pendingRecoveryDraft`, `recoveryDraftSaveTimer`, `hasBeforeUnloadGuard` | Local edit draft, matching state, delayed persistence, and leave-page protection. |
@@ -329,7 +330,7 @@ Maintenance rules:
 | `columnValueTokens` | Main thread | Cleared with column value cache, or per column when its async result/error arrives. |
 | `cellRenderCache` | Main thread | Dataset load, structural column changes, or naturally by `cellVersions` after edits. |
 | `cellVersions` | Main thread | Incremented by `touchCellVersion(rowIndex, columnIndex)` on cell value mutation. Reset on dataset/structural changes. |
-| `rowPositionMap` | Main thread | Rebuilt whenever `viewIndices` changes. |
+| 可见行位置缓存 | `visibleRows` | 普通视图替换时重建，索引视图替换时清空并按需记录。 |
 | Query Worker chunks | Query Worker | Seeded on dataset load and structural changes; patched on cell edits. |
 | `issues` | Main thread / Workers | Full scan on import and structural changes; incremental row refresh on cell edits. |
 
@@ -466,6 +467,7 @@ src/
 │  ├─ xlsx-zip.js
 │  ├─ dialogs.js
 │  ├─ filtering.js
+│  ├─ visible-rows.js
 │  ├─ view-query.js
 │  ├─ profile.js
 │  ├─ table.js

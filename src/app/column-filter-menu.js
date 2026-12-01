@@ -217,7 +217,7 @@ const columnFilterMenu = (() => {
   }
 
   function hideFilteredRows() {
-    excludeRows(state.viewIndices, "当前结果");
+    excludeRows(visibleRows, "当前结果");
     close();
   }
 

@@ -285,21 +285,6 @@ function renderCellDisplayContent(container, value, query, meta, options = {}) {
   rememberCellRender(options.cacheKey, container);
 }
 
-function getVisibleRowPosition(rowIndex) {
-  if (!isLargeDataMode()) return state.rowPositionMap.get(rowIndex) ?? -1;
-  // 视口渲染会把已知的 rowPosition 直接传下去；这里只服务选区端点之类的零散查询，
-  // 记忆结果避免每次渲染都在几百万行的 viewIndices 上重新 indexOf。
-  const cached = state.largeRowPositionMemo.get(rowIndex);
-  if (cached !== undefined) return cached;
-  const position = state.viewIndices.indexOf(rowIndex);
-  state.largeRowPositionMemo.set(rowIndex, position);
-  return position;
-}
-
-function isRowInCurrentView(rowIndex) {
-  return isLargeDataMode() ? state.viewIndices.includes(rowIndex) : state.rowPositionMap.has(rowIndex);
-}
-
 function isMatchedRow(rowIndex) {
   if (!isLargeDataMode()) return state.matchedRows.has(rowIndex);
   const matches = state.matchedRows;
@@ -320,28 +305,28 @@ function getVisibleColumnPosition(columnIndex) {
 
 function getFirstVisibleCell() {
   const columns = getVisibleColumnIndexes();
-  if (!state.viewIndices.length || !columns.length) return null;
-  return { rowIndex: state.viewIndices[0], columnIndex: columns[0] };
+  if (!visibleRows.length || !columns.length) return null;
+  return { rowIndex: visibleRows.at(0), columnIndex: columns[0] };
 }
 
 function getSelectionEndpoints(range = state.selectionRange) {
   if (!range) return null;
   const columns = getVisibleColumnIndexes();
-  if (!state.viewIndices.length || !columns.length) return null;
+  if (!visibleRows.length || !columns.length) return null;
   if (range.type === "all") {
     return {
       startRowPosition: 0,
-      endRowPosition: state.viewIndices.length - 1,
+      endRowPosition: visibleRows.length - 1,
       startColumnPosition: 0,
       endColumnPosition: columns.length - 1,
     };
   }
-  const anchorRowPosition = range.anchorRowIndex == null ? 0 : getVisibleRowPosition(range.anchorRowIndex);
-  const focusRowPosition = range.focusRowIndex == null ? state.viewIndices.length - 1 : getVisibleRowPosition(range.focusRowIndex);
+  const anchorRowPosition = range.anchorRowIndex == null ? 0 : visibleRows.positionOf(range.anchorRowIndex);
+  const focusRowPosition = range.focusRowIndex == null ? visibleRows.length - 1 : visibleRows.positionOf(range.focusRowIndex);
   const anchorColumnPosition = range.anchorColumnIndex == null ? 0 : getVisibleColumnPosition(range.anchorColumnIndex);
   const focusColumnPosition = range.focusColumnIndex == null ? columns.length - 1 : getVisibleColumnPosition(range.focusColumnIndex);
   const rowA = range.type === "columns" ? 0 : anchorRowPosition;
-  const rowB = range.type === "columns" ? state.viewIndices.length - 1 : focusRowPosition;
+  const rowB = range.type === "columns" ? visibleRows.length - 1 : focusRowPosition;
   const colA = range.type === "rows" ? 0 : anchorColumnPosition;
   const colB = range.type === "rows" ? columns.length - 1 : focusColumnPosition;
   if (rowA < 0 || rowB < 0 || colA < 0 || colB < 0) return null;
@@ -357,7 +342,7 @@ function getSelectionEndpoints(range = state.selectionRange) {
 // 否则每个 cell 都会重算一次选区端点，大文件模式下退化成 O(可见 cell 数 × 视图行数)。
 function isCellInSelection(rowIndex, columnIndex, endpoints = getSelectionEndpoints(), knownRowPosition = null, knownColumnPosition = null) {
   if (!endpoints) return false;
-  const rowPosition = knownRowPosition == null ? getVisibleRowPosition(rowIndex) : knownRowPosition;
+  const rowPosition = knownRowPosition == null ? visibleRows.positionOf(rowIndex) : knownRowPosition;
   const columnPosition = knownColumnPosition == null ? getVisibleColumnPosition(columnIndex) : knownColumnPosition;
   return (
     rowPosition >= endpoints.startRowPosition &&
@@ -369,7 +354,7 @@ function isCellInSelection(rowIndex, columnIndex, endpoints = getSelectionEndpoi
 
 function isRowInSelection(rowIndex, endpoints = getSelectionEndpoints(), knownRowPosition = null) {
   if (!endpoints) return false;
-  const rowPosition = knownRowPosition == null ? getVisibleRowPosition(rowIndex) : knownRowPosition;
+  const rowPosition = knownRowPosition == null ? visibleRows.positionOf(rowIndex) : knownRowPosition;
   return rowPosition >= endpoints.startRowPosition && rowPosition <= endpoints.endRowPosition;
 }
 
@@ -439,7 +424,7 @@ function selectRowRange(anchorRowIndex, focusRowIndex, options = {}) {
 }
 
 function selectColumnRange(anchorColumnIndex, focusColumnIndex, options = {}) {
-  const rowIndex = state.selected?.rowIndex ?? state.viewIndices[0] ?? 0;
+  const rowIndex = state.selected?.rowIndex ?? visibleRows.at(0) ?? 0;
   if (!setSelection(
     { type: "columns", anchorRowIndex: rowIndex, anchorColumnIndex, focusRowIndex: rowIndex, focusColumnIndex },
     { rowIndex, columnIndex: focusColumnIndex },
@@ -457,7 +442,7 @@ function selectAllVisibleCells() {
   const first = getFirstVisibleCell();
   if (!first) return;
   const columns = getVisibleColumnIndexes();
-  const last = { rowIndex: state.viewIndices[state.viewIndices.length - 1], columnIndex: columns[columns.length - 1] };
+  const last = { rowIndex: visibleRows.at(visibleRows.length - 1), columnIndex: columns[columns.length - 1] };
   if (!setSelection(
     { type: "all", anchorRowIndex: first.rowIndex, anchorColumnIndex: first.columnIndex, focusRowIndex: last.rowIndex, focusColumnIndex: last.columnIndex },
     first,
@@ -494,7 +479,7 @@ function normalizeSelectionForCurrentView() {
   }
   if (
     !state.selected ||
-    !isRowInCurrentView(state.selected.rowIndex) ||
+    visibleRows.positionOf(state.selected.rowIndex) < 0 ||
     !columns.includes(state.selected.columnIndex)
   ) {
     state.selected = first;
@@ -505,7 +490,7 @@ function normalizeSelectionForCurrentView() {
 }
 
 function ensureCellVisible(rowIndex, columnIndex) {
-  const rowPosition = getVisibleRowPosition(rowIndex);
+  const rowPosition = visibleRows.positionOf(rowIndex);
   const visibleColumns = getVisibleColumnIndexes();
   const columnPosition = visibleColumns.indexOf(columnIndex);
   if (rowPosition < 0 || columnPosition < 0) return;
@@ -538,15 +523,15 @@ function moveSelectionByKeyboard(event) {
   const delta = deltas[event.key];
   if (!delta) return false;
   const columns = getVisibleColumnIndexes();
-  if (!state.viewIndices.length || !columns.length) return true;
+  if (!visibleRows.length || !columns.length) return true;
   const current = state.selected || getFirstVisibleCell();
-  let rowPosition = getVisibleRowPosition(current.rowIndex);
+  let rowPosition = visibleRows.positionOf(current.rowIndex);
   let columnPosition = columns.indexOf(current.columnIndex);
   if (rowPosition < 0) rowPosition = 0;
   if (columnPosition < 0) columnPosition = 0;
-  rowPosition = Math.max(0, Math.min(state.viewIndices.length - 1, rowPosition + delta[0]));
+  rowPosition = Math.max(0, Math.min(visibleRows.length - 1, rowPosition + delta[0]));
   columnPosition = Math.max(0, Math.min(columns.length - 1, columnPosition + delta[1]));
-  const next = { rowIndex: state.viewIndices[rowPosition], columnIndex: columns[columnPosition] };
+  const next = { rowIndex: visibleRows.at(rowPosition), columnIndex: columns[columnPosition] };
   if (event.shiftKey) {
     const anchor = state.selectionAnchor || current || next;
     selectCellRange(anchor.rowIndex, anchor.columnIndex, next.rowIndex, next.columnIndex, { preserveAnchor: true });
@@ -662,10 +647,10 @@ function renderHeader() {
     cell.draggable = false;
     cell.dataset.column = String(col);
     cell.addEventListener("mousedown", (event) =>
-      startSelectionDrag("column", state.selected?.rowIndex ?? state.viewIndices[0] ?? 0, col, event),
+      startSelectionDrag("column", state.selected?.rowIndex ?? visibleRows.at(0) ?? 0, col, event),
     );
     cell.addEventListener("mouseenter", () =>
-      updateSelectionDrag("column", state.selected?.rowIndex ?? state.viewIndices[0] ?? 0, col),
+      updateSelectionDrag("column", state.selected?.rowIndex ?? visibleRows.at(0) ?? 0, col),
     );
 
     const button = document.createElement("button");
@@ -766,7 +751,7 @@ function renderRows() {
   const scrollTop = els.gridViewport.scrollTop;
   const viewportHeight = els.gridViewport.clientHeight || 1;
   const rowHeight = getCurrentRowHeight();
-  const totalRows = state.viewIndices.length;
+  const totalRows = visibleRows.length;
   const headerHeight = getCurrentHeaderHeight();
   const start = Math.max(0, Math.floor(Math.max(0, scrollTop - headerHeight) / rowHeight) - 8);
   const end = Math.min(totalRows, Math.ceil((Math.max(0, scrollTop - headerHeight) + viewportHeight) / rowHeight) + 10);
@@ -782,7 +767,7 @@ function renderRows() {
   els.rowLayer.innerHTML = "";
 
   for (let virtualIndex = start; virtualIndex < end; virtualIndex += 1) {
-    const rowIndex = state.viewIndices[virtualIndex];
+    const rowIndex = visibleRows.at(virtualIndex);
     const row = getDisplayRow(rowIndex);
     if (!row && isLargeDataMode()) missingRows.push(rowIndex);
     const hit = isMatchedRow(rowIndex);

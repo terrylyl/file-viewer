@@ -400,7 +400,7 @@ function renderFilteredRowStats() {
   ]).size;
   const searchActive = Boolean(els.searchInput.value && els.matchedOnlyInput.checked);
   const rowWindowActive = normalizeRowWindow(state.rowWindow).mode !== "all";
-  const parts = [`${state.viewIndices.length.toLocaleString()} / ${state.rows.length.toLocaleString()} 行`];
+  const parts = [`${visibleRows.length.toLocaleString()} / ${state.rows.length.toLocaleString()} 行`];
   if (filterCount) parts.push(`${filterCount} 列筛选`);
   if (searchActive) parts.push("搜索筛选");
   if (hiddenCount) parts.push(`排除 ${hiddenCount.toLocaleString()} 行`);
@@ -431,7 +431,7 @@ function excludeRows(rowIndexes, sourceLabel = "所选") {
 function getSelectedRowIndexes() {
   const endpoints = getSelectionEndpoints();
   if (!endpoints) return [];
-  return state.viewIndices.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
+  return visibleRows.slice(endpoints.startRowPosition, endpoints.endRowPosition + 1);
 }
 
 function excludeSelectedRows() {
