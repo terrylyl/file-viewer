@@ -1,5 +1,18 @@
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+const ISSUE_SAMPLE_MAX_CHARS = 300;
+
+function createDatasetIssues(duplicateColumns = []) {
+  return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns };
+}
+
+function createDatasetIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
+  return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, ISSUE_SAMPLE_MAX_CHARS) };
+}
+
+function isSparseRow(emptyCount, columnCount, threshold = DEFAULT_EMPTY_RATIO_THRESHOLD) {
+  return columnCount > 1 && emptyCount / columnCount >= threshold;
+}
 
 function normalizeHeaders(rawHeaders, columnCount) {
   const used = new Map();
@@ -38,43 +51,28 @@ function appendRowIssues(issues, headers, row, index, options = {}) {
   const emptyRatioThreshold = options.emptyRatioThreshold ?? DEFAULT_EMPTY_RATIO_THRESHOLD;
   const longFieldThreshold = options.longFieldThreshold ?? DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   if (row.length !== expected) {
-    issues.inconsistentRows.push({
-      type: "列数不一致",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `期望 ${expected} 列，实际 ${row.length} 列`,
-      sample: row.join(",").slice(0, 300),
-    });
+    issues.inconsistentRows.push(createDatasetIssue(
+      "列数不一致", rowNumber, -1, "", `期望 ${expected} 列，实际 ${row.length} 列`, row.join(","),
+    ));
   }
   const emptyCount = row.filter((cell) => cell === "").length;
-  if (expected > 1 && emptyCount / expected >= emptyRatioThreshold) {
-    issues.sparseRows.push({
-      type: "空字段比例高",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `空字段 ${emptyCount}/${expected}`,
-      sample: row.join(",").slice(0, 300),
-    });
+  if (isSparseRow(emptyCount, expected, emptyRatioThreshold)) {
+    issues.sparseRows.push(createDatasetIssue(
+      "空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${expected}`, row.join(","),
+    ));
   }
   row.forEach((cell, col) => {
     const text = cell == null ? "" : String(cell);
     if (text.length >= longFieldThreshold) {
-      issues.longFields.push({
-        type: "超长字段",
-        rowNumber,
-        columnIndex: col,
-        columnName: headers[col] || `Column ${col + 1}`,
-        detail: `${text.length} 字符`,
-        sample: text.slice(0, 300),
-      });
+      issues.longFields.push(createDatasetIssue(
+        "超长字段", rowNumber, col, headers[col] || `Column ${col + 1}`, `${text.length} 字符`, text,
+      ));
     }
   });
 }
 
 function analyzeRows(headers, rows, options = {}) {
-  const issues = { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: detectDuplicateHeaderIssues(headers) };
+  const issues = createDatasetIssues(detectDuplicateHeaderIssues(headers));
   rows.forEach((row, index) => appendRowIssues(issues, headers, row, index, options));
   return issues;
 }

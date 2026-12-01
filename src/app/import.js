@@ -73,7 +73,7 @@ function setDataset(result) {
     state.rows = createChunkedRows(result.rows || []);
     state.rowChunks = state.rows.__chunks;
   }
-  state.issues = result.issues || { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: [] };
+  state.issues = result.issues || createDatasetIssues();
   state.cellMeta = result.cellMeta instanceof Map
     ? result.cellMeta
     : Array.isArray(result.cellMetaEntries)

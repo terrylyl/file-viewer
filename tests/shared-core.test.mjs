@@ -13,6 +13,18 @@ function loadSharedCore(...paths) {
   return context;
 }
 
+test("dataset issues own independent lists and bound row samples", () => {
+  const core = loadSharedCore("../src/shared/issues.js");
+  const issues = core.createDatasetIssues();
+  const sample = core.createDatasetIssue("test", 2, 0, "id", "detail", "x".repeat(350));
+  issues.longFields.push(sample);
+  assert.equal(sample.sample, "x".repeat(300));
+  assert.equal(core.createDatasetIssues().longFields.length, 0);
+  assert.equal(core.isSparseRow(3, 5), true);
+  assert.equal(core.isSparseRow(2, 5), false);
+  assert.equal(core.isSparseRow(1, 1), false);
+});
+
 test("shared CSV export escapes spreadsheet formulas and CSV syntax", () => {
   const core = loadSharedCore("../src/shared/csv-utils.js");
 

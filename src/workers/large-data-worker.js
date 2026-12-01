@@ -17,6 +17,7 @@ const LARGE_INDEX_CELL_WARNING_THRESHOLD = 120_000_000;
 const INDEX_UNIQUE_VALUE_MAX_CHARS = 2000;
 const ISSUE_SAMPLE_LIMIT = 1000;
 const ISSUE_SAMPLE_MAX_BYTES = 4096;
+const INDEX_LONG_FIELD_MIN_BYTES = 50_000;
 // 与 shared/csv-utils.js 的 CSV_TOLERANCE_MAX_CHARS 对应：宽容解析的字节预算。
 const INDEX_TOLERANCE_MAX_BYTES = 1024 * 1024;
 // 单条异常记录做宽容重读时先读这么多字节，读不出完整记录再逐级放大到上面那个上限。
@@ -172,16 +173,8 @@ function chooseEncoding(bytes, requested) {
   }
 }
 
-function createIssues() {
-  return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: [] };
-}
-
 function addIssue(issues, key, issue) {
   if (issues[key].length < ISSUE_SAMPLE_LIMIT) issues[key].push(issue);
-}
-
-function buildIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
-  return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, 300) };
 }
 
 function createProgressReporter(file, label, maxProgress = 0.94) {
@@ -1191,7 +1184,7 @@ async function decodeIssueSample(rowIndex) {
   const range = getIndexedRowByteRange(rowIndex);
   if (!range || range.end <= range.start) return "";
   const end = Math.min(range.end, range.start + ISSUE_SAMPLE_MAX_BYTES);
-  return (await decodeFileRange(range.start, end)).slice(0, 300);
+  return (await decodeFileRange(range.start, end)).slice(0, ISSUE_SAMPLE_MAX_CHARS);
 }
 
 async function attachIssueSamples(issues) {
@@ -1249,7 +1242,7 @@ async function loadIndexedCsv(file, options) {
   delimiter = options.delimiter || detectCsvDelimiter(sampleText, sampleOptions);
   dataKind = "CSV";
   rowCount = 0;
-  const issues = createIssues();
+  const issues = createDatasetIssues();
   const reportProgress = createProgressReporter(file, "CSV");
   // 表头行由采样文本判定，索引器按记录序号认表头，不必为此缓冲整条流。
   // options.headerRow 是用户手动指定的第几条非空记录（1 起），优先于自动识别。
@@ -1273,7 +1266,7 @@ async function loadIndexedCsv(file, options) {
   headers = normalizeHeaders(rawHeaders, sourceColumnCount);
   issues.duplicateColumns = detectDuplicateHeaderIssues(rawHeaders);
   if (headerIndex > 0 && !(options.headerRow > 0)) {
-    addIssue(issues, "inconsistentRows", buildIssue(
+    addIssue(issues, "inconsistentRows", createDatasetIssue(
       "表头不在首行",
       1,
       -1,
@@ -1286,7 +1279,7 @@ async function loadIndexedCsv(file, options) {
   if (sourceColumnCount <= 1 && rowCount > 0) {
     const alternative = findCsvDelimiterAlternative(sampleText, delimiter, sampleOptions);
     if (alternative) {
-      addIssue(issues, "inconsistentRows", buildIssue(
+      addIssue(issues, "inconsistentRows", createDatasetIssue(
         "分隔符可能判断有误",
         1,
         -1,
@@ -1302,7 +1295,7 @@ async function loadIndexedCsv(file, options) {
     const columnCount = rowCellOffsets[rowIndex + 1] - startCell;
     const rowNumber = rowIndex + 2;
     if (columnCount !== rawHeaders.length) {
-      const issue = buildIssue("列数不一致", rowNumber, -1, "", `期望 ${rawHeaders.length} 列，实际 ${columnCount} 列`, "");
+      const issue = createDatasetIssue("列数不一致", rowNumber, -1, "", `期望 ${rawHeaders.length} 列，实际 ${columnCount} 列`, "");
       issue.sampleRowIndex = rowIndex;
       addIssue(issues, "inconsistentRows", issue);
     }
@@ -1310,15 +1303,15 @@ async function loadIndexedCsv(file, options) {
     for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
       if (isIndexedCellEmpty(startCell + columnIndex)) emptyCount += 1;
     }
-    if (sourceColumnCount > 1 && emptyCount / sourceColumnCount >= 0.6) {
-      const issue = buildIssue("空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${sourceColumnCount}`, "");
+    if (isSparseRow(emptyCount, sourceColumnCount)) {
+      const issue = createDatasetIssue("空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${sourceColumnCount}`, "");
       issue.sampleRowIndex = rowIndex;
       addIssue(issues, "sparseRows", issue);
     }
     for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
       const byteLength = getCellByteLength(startCell + columnIndex);
-      if (byteLength >= 50000) {
-        const issue = buildIssue("超长字段", rowNumber, columnIndex, headers[columnIndex] || `Column ${columnIndex + 1}`, `至少 ${byteLength} 字节`, "");
+      if (byteLength >= INDEX_LONG_FIELD_MIN_BYTES) {
+        const issue = createDatasetIssue("超长字段", rowNumber, columnIndex, headers[columnIndex] || `Column ${columnIndex + 1}`, `至少 ${byteLength} 字节`, "");
         issue.sampleRowIndex = rowIndex;
         addIssue(issues, "longFields", issue);
       }
@@ -1327,7 +1320,7 @@ async function loadIndexedCsv(file, options) {
   await attachIssueSamples(issues);
   // 与普通路径一致：未双写的引号只有在真的切出列数不一致时才提示
   if (indexed.diagnostics.undoubledQuote && issues.inconsistentRows.some((issue) => issue.type === "列数不一致")) {
-    addIssue(issues, "inconsistentRows", buildIssue(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""));
+    addIssue(issues, "inconsistentRows", createDatasetIssue(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""));
   }
   // 告警要反映最终结果，而不是中间那遍严格解析。含未加引号 JSON、Markdown 围栏的
   // 文件在严格视角下必然"引号未闭合"，但只要修复之后每行列数都对上了，用户手里就是
@@ -1335,7 +1328,7 @@ async function loadIndexedCsv(file, options) {
   // 一次都没动过手才把它照原样报出去。口径与普通路径 parseCsvText 一致。
   const parserWarning = describeCsvParserDiagnostics(indexed.diagnostics);
   if (parserWarning && (indexed.hasUnrepairedRow || !indexed.repairedAny)) {
-    addIssue(issues, "inconsistentRows", buildIssue("复杂字段未闭合", rowCount + 1, -1, "", parserWarning, "请检查源 CSV 的引号、JSON/数组括号或 Markdown 代码块"));
+    addIssue(issues, "inconsistentRows", createDatasetIssue("复杂字段未闭合", rowCount + 1, -1, "", parserWarning, "请检查源 CSV 的引号、JSON/数组括号或 Markdown 代码块"));
   }
   reportProgress(file.size, true, "索引完成");
   return { issues };
@@ -1870,7 +1863,7 @@ async function loadIndexedJsonl(file, options) {
   delimiter = "JSON Lines";
   dataKind = "JSONL";
   rowCount = 0;
-  const issues = createIssues();
+  const issues = createDatasetIssues();
   const reportProgress = createProgressReporter(file, "JSONL", 0.42);
   const offsets = await scanJsonlLineOffsets(file, reportProgress);
   jsonlRowStarts = Uint32Array.from(offsets.starts);
@@ -1887,7 +1880,7 @@ async function loadIndexedJson(file, options = {}) {
   dataKind = "JSON";
   jsonRecordShape = "object";
   rowCount = 0;
-  const issues = createIssues();
+  const issues = createDatasetIssues();
   const reportProgress = createProgressReporter(file, "JSON", 0.48);
   const indexed = await scanJsonObjectArrayOffsets(file, reportProgress, { recordsPath: options.recordsPath });
   jsonlRowStarts = indexed.starts;
@@ -1898,7 +1891,7 @@ async function loadIndexedJson(file, options = {}) {
   // rowNumber 留 -1：被跳过的元素没有对应的表格行，填源序号会被编辑后的
   // issue 重算按行号误伤。位置写在 detail 里。
   for (const sample of indexed.skippedSamples) {
-    addIssue(issues, "inconsistentRows", buildIssue(
+    addIssue(issues, "inconsistentRows", createDatasetIssue(
       "非对象元素已跳过",
       -1,
       -1,
@@ -1909,7 +1902,7 @@ async function loadIndexedJson(file, options = {}) {
   }
   if (indexed.shape === "array" && indexed.skipped) {
     // 数组行模式下逐条列举意义不大（被跳过的多半是混进来的对象），只报总数
-    addIssue(issues, "inconsistentRows", buildIssue(
+    addIssue(issues, "inconsistentRows", createDatasetIssue(
       "非数组元素已跳过", -1, -1, "",
       `记录数组里有 ${indexed.skipped.toLocaleString()} 个元素不是数组，不能作为一行`, "",
     ));

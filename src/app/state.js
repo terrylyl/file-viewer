@@ -263,7 +263,7 @@ const state = {
   originalHeaders: [],
   rows: [],
   rowChunks: [],
-  issues: { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: [] },
+  issues: createDatasetIssues(),
   cellMeta: new Map(),
   excelSheetNames: [],
   xlsxConversion: null,

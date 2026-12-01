@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-wUzuFEmlwWds7h6Qx65IhYXdpnUxzg0NXkUXlI+wL4c='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-nAnhha5hiI2gdhPEDXfwtAhctbGbxm/8R/PyoB5wIF8='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -3898,6 +3898,19 @@
     <script id="csv-worker-source" type="text/plain">
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+const ISSUE_SAMPLE_MAX_CHARS = 300;
+
+function createDatasetIssues(duplicateColumns = []) {
+  return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns };
+}
+
+function createDatasetIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
+  return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, ISSUE_SAMPLE_MAX_CHARS) };
+}
+
+function isSparseRow(emptyCount, columnCount, threshold = DEFAULT_EMPTY_RATIO_THRESHOLD) {
+  return columnCount > 1 && emptyCount / columnCount >= threshold;
+}
 
 function normalizeHeaders(rawHeaders, columnCount) {
   const used = new Map();
@@ -3936,43 +3949,28 @@ function appendRowIssues(issues, headers, row, index, options = {}) {
   const emptyRatioThreshold = options.emptyRatioThreshold ?? DEFAULT_EMPTY_RATIO_THRESHOLD;
   const longFieldThreshold = options.longFieldThreshold ?? DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   if (row.length !== expected) {
-    issues.inconsistentRows.push({
-      type: "列数不一致",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `期望 ${expected} 列，实际 ${row.length} 列`,
-      sample: row.join(",").slice(0, 300),
-    });
+    issues.inconsistentRows.push(createDatasetIssue(
+      "列数不一致", rowNumber, -1, "", `期望 ${expected} 列，实际 ${row.length} 列`, row.join(","),
+    ));
   }
   const emptyCount = row.filter((cell) => cell === "").length;
-  if (expected > 1 && emptyCount / expected >= emptyRatioThreshold) {
-    issues.sparseRows.push({
-      type: "空字段比例高",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `空字段 ${emptyCount}/${expected}`,
-      sample: row.join(",").slice(0, 300),
-    });
+  if (isSparseRow(emptyCount, expected, emptyRatioThreshold)) {
+    issues.sparseRows.push(createDatasetIssue(
+      "空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${expected}`, row.join(","),
+    ));
   }
   row.forEach((cell, col) => {
     const text = cell == null ? "" : String(cell);
     if (text.length >= longFieldThreshold) {
-      issues.longFields.push({
-        type: "超长字段",
-        rowNumber,
-        columnIndex: col,
-        columnName: headers[col] || `Column ${col + 1}`,
-        detail: `${text.length} 字符`,
-        sample: text.slice(0, 300),
-      });
+      issues.longFields.push(createDatasetIssue(
+        "超长字段", rowNumber, col, headers[col] || `Column ${col + 1}`, `${text.length} 字符`, text,
+      ));
     }
   });
 }
 
 function analyzeRows(headers, rows, options = {}) {
-  const issues = { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: detectDuplicateHeaderIssues(headers) };
+  const issues = createDatasetIssues(detectDuplicateHeaderIssues(headers));
   rows.forEach((row, index) => appendRowIssues(issues, headers, row, index, options));
   return issues;
 }
@@ -4826,17 +4824,6 @@ function findCsvDelimiterAlternative(text, chosen, options = {}) {
 
 const DEFAULT_PREVIEW_LIMIT = 500;
 
-function buildIssueSummary(type, rowNumber, columnIndex, columnName, detail, sample) {
-  return {
-    type,
-    rowNumber,
-    columnIndex,
-    columnName,
-    detail,
-    sample: sample == null ? "" : String(sample).slice(0, 300),
-  };
-}
-
 function getMaxRecordColumns(records, minimumColumns = 0) {
   let maxColumns = minimumColumns;
   for (const row of records) {
@@ -5093,15 +5080,10 @@ function parseCsvText(text, options = {}) {
   const maxColumns = getMaxRecordColumns(recordsForAnalysis, expectedColumns);
   const headers = normalizeHeaders(rawHeaders, maxColumns);
   const rows = [];
-  const issues = {
-    inconsistentRows: [],
-    sparseRows: [],
-    longFields: [],
-    duplicateColumns: detectDuplicateHeaderIssues(rawHeaders),
-  };
+  const issues = createDatasetIssues(detectDuplicateHeaderIssues(rawHeaders));
   if (headerIndex > 0 && manualHeaderIndex < 0) {
     issues.inconsistentRows.push(
-      buildIssueSummary(
+      createDatasetIssue(
         "表头不在首行",
         1,
         -1,
@@ -5117,7 +5099,7 @@ function parseCsvText(text, options = {}) {
     const alternative = findCsvDelimiterAlternative(text, delimiter);
     if (alternative) {
       issues.inconsistentRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "分隔符可能判断有误",
           1,
           -1,
@@ -5137,7 +5119,7 @@ function parseCsvText(text, options = {}) {
     && recordsForAnalysis.some((row, index) => index > 0 && row.length !== expectedColumns);
   if (parserWarning && (hasUnrepairedRow || !repairResult.repairedAny)) {
     issues.inconsistentRows.push(
-      buildIssueSummary(
+      createDatasetIssue(
         "复杂字段未闭合",
         Math.max(2, recordsForAnalysis.length),
         -1,
@@ -5153,7 +5135,7 @@ function parseCsvText(text, options = {}) {
     const rowNumber = i + 1;
     if (expectedColumns > 0 && rawRow.length !== expectedColumns) {
       issues.inconsistentRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "列数不一致",
           rowNumber,
           -1,
@@ -5165,9 +5147,9 @@ function parseCsvText(text, options = {}) {
     }
 
     const emptyCount = rawRow.filter((cell) => cell === "").length + Math.max(0, maxColumns - rawRow.length);
-    if (maxColumns > 1 && emptyCount / maxColumns >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
+    if (isSparseRow(emptyCount, maxColumns)) {
       issues.sparseRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "空字段比例高",
           rowNumber,
           -1,
@@ -5182,7 +5164,7 @@ function parseCsvText(text, options = {}) {
       const value = rawRow[col] == null ? "" : String(rawRow[col]);
       if (value.length >= longFieldThreshold) {
         issues.longFields.push(
-          buildIssueSummary(
+          createDatasetIssue(
             "超长字段",
             rowNumber,
             col,
@@ -5202,7 +5184,7 @@ function parseCsvText(text, options = {}) {
   // 字段提前收尾。所以要等列数不一致真的出现了才提示，避免对合法文件误报。
   if (parserDiagnostics.undoubledQuote && issues.inconsistentRows.some((issue) => issue.type === "列数不一致")) {
     issues.inconsistentRows.push(
-      buildIssueSummary(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""),
+      createDatasetIssue(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""),
     );
   }
 
@@ -5265,20 +5247,15 @@ function parseJsonlText(text, options = {}) {
 
   const headers = normalizeHeaders(keyOrder, keyOrder.length);
   const rows = [];
-  const issues = {
-    inconsistentRows: [],
-    sparseRows: [],
-    longFields: [],
-    duplicateColumns: [],
-  };
+  const issues = createDatasetIssues();
 
   for (const record of records) {
     const row = keyOrder.map((key) => stringifyJsonlCellValue(record.value[key]));
     rows.push(row);
     const emptyCount = row.filter((cell) => cell === "").length;
-    if (headers.length > 1 && emptyCount / headers.length >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
+    if (isSparseRow(emptyCount, headers.length)) {
       issues.sparseRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "空字段比例高",
           record.sourceLineNumber,
           -1,
@@ -5291,7 +5268,7 @@ function parseJsonlText(text, options = {}) {
     row.forEach((value, columnIndex) => {
       if (value.length >= longFieldThreshold) {
         issues.longFields.push(
-          buildIssueSummary(
+          createDatasetIssue(
             "超长字段",
             record.sourceLineNumber,
             columnIndex,
@@ -6408,6 +6385,19 @@ function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
 
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+const ISSUE_SAMPLE_MAX_CHARS = 300;
+
+function createDatasetIssues(duplicateColumns = []) {
+  return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns };
+}
+
+function createDatasetIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
+  return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, ISSUE_SAMPLE_MAX_CHARS) };
+}
+
+function isSparseRow(emptyCount, columnCount, threshold = DEFAULT_EMPTY_RATIO_THRESHOLD) {
+  return columnCount > 1 && emptyCount / columnCount >= threshold;
+}
 
 function normalizeHeaders(rawHeaders, columnCount) {
   const used = new Map();
@@ -6446,43 +6436,28 @@ function appendRowIssues(issues, headers, row, index, options = {}) {
   const emptyRatioThreshold = options.emptyRatioThreshold ?? DEFAULT_EMPTY_RATIO_THRESHOLD;
   const longFieldThreshold = options.longFieldThreshold ?? DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   if (row.length !== expected) {
-    issues.inconsistentRows.push({
-      type: "列数不一致",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `期望 ${expected} 列，实际 ${row.length} 列`,
-      sample: row.join(",").slice(0, 300),
-    });
+    issues.inconsistentRows.push(createDatasetIssue(
+      "列数不一致", rowNumber, -1, "", `期望 ${expected} 列，实际 ${row.length} 列`, row.join(","),
+    ));
   }
   const emptyCount = row.filter((cell) => cell === "").length;
-  if (expected > 1 && emptyCount / expected >= emptyRatioThreshold) {
-    issues.sparseRows.push({
-      type: "空字段比例高",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `空字段 ${emptyCount}/${expected}`,
-      sample: row.join(",").slice(0, 300),
-    });
+  if (isSparseRow(emptyCount, expected, emptyRatioThreshold)) {
+    issues.sparseRows.push(createDatasetIssue(
+      "空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${expected}`, row.join(","),
+    ));
   }
   row.forEach((cell, col) => {
     const text = cell == null ? "" : String(cell);
     if (text.length >= longFieldThreshold) {
-      issues.longFields.push({
-        type: "超长字段",
-        rowNumber,
-        columnIndex: col,
-        columnName: headers[col] || `Column ${col + 1}`,
-        detail: `${text.length} 字符`,
-        sample: text.slice(0, 300),
-      });
+      issues.longFields.push(createDatasetIssue(
+        "超长字段", rowNumber, col, headers[col] || `Column ${col + 1}`, `${text.length} 字符`, text,
+      ));
     }
   });
 }
 
 function analyzeRows(headers, rows, options = {}) {
-  const issues = { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: detectDuplicateHeaderIssues(headers) };
+  const issues = createDatasetIssues(detectDuplicateHeaderIssues(headers));
   rows.forEach((row, index) => appendRowIssues(issues, headers, row, index, options));
   return issues;
 }
@@ -7368,6 +7343,7 @@ const LARGE_INDEX_CELL_WARNING_THRESHOLD = 120_000_000;
 const INDEX_UNIQUE_VALUE_MAX_CHARS = 2000;
 const ISSUE_SAMPLE_LIMIT = 1000;
 const ISSUE_SAMPLE_MAX_BYTES = 4096;
+const INDEX_LONG_FIELD_MIN_BYTES = 50_000;
 // 与 shared/csv-utils.js 的 CSV_TOLERANCE_MAX_CHARS 对应：宽容解析的字节预算。
 const INDEX_TOLERANCE_MAX_BYTES = 1024 * 1024;
 // 单条异常记录做宽容重读时先读这么多字节，读不出完整记录再逐级放大到上面那个上限。
@@ -7523,16 +7499,8 @@ function chooseEncoding(bytes, requested) {
   }
 }
 
-function createIssues() {
-  return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: [] };
-}
-
 function addIssue(issues, key, issue) {
   if (issues[key].length < ISSUE_SAMPLE_LIMIT) issues[key].push(issue);
-}
-
-function buildIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
-  return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, 300) };
 }
 
 function createProgressReporter(file, label, maxProgress = 0.94) {
@@ -8542,7 +8510,7 @@ async function decodeIssueSample(rowIndex) {
   const range = getIndexedRowByteRange(rowIndex);
   if (!range || range.end <= range.start) return "";
   const end = Math.min(range.end, range.start + ISSUE_SAMPLE_MAX_BYTES);
-  return (await decodeFileRange(range.start, end)).slice(0, 300);
+  return (await decodeFileRange(range.start, end)).slice(0, ISSUE_SAMPLE_MAX_CHARS);
 }
 
 async function attachIssueSamples(issues) {
@@ -8600,7 +8568,7 @@ async function loadIndexedCsv(file, options) {
   delimiter = options.delimiter || detectCsvDelimiter(sampleText, sampleOptions);
   dataKind = "CSV";
   rowCount = 0;
-  const issues = createIssues();
+  const issues = createDatasetIssues();
   const reportProgress = createProgressReporter(file, "CSV");
   // 表头行由采样文本判定，索引器按记录序号认表头，不必为此缓冲整条流。
   // options.headerRow 是用户手动指定的第几条非空记录（1 起），优先于自动识别。
@@ -8624,7 +8592,7 @@ async function loadIndexedCsv(file, options) {
   headers = normalizeHeaders(rawHeaders, sourceColumnCount);
   issues.duplicateColumns = detectDuplicateHeaderIssues(rawHeaders);
   if (headerIndex > 0 && !(options.headerRow > 0)) {
-    addIssue(issues, "inconsistentRows", buildIssue(
+    addIssue(issues, "inconsistentRows", createDatasetIssue(
       "表头不在首行",
       1,
       -1,
@@ -8637,7 +8605,7 @@ async function loadIndexedCsv(file, options) {
   if (sourceColumnCount <= 1 && rowCount > 0) {
     const alternative = findCsvDelimiterAlternative(sampleText, delimiter, sampleOptions);
     if (alternative) {
-      addIssue(issues, "inconsistentRows", buildIssue(
+      addIssue(issues, "inconsistentRows", createDatasetIssue(
         "分隔符可能判断有误",
         1,
         -1,
@@ -8653,7 +8621,7 @@ async function loadIndexedCsv(file, options) {
     const columnCount = rowCellOffsets[rowIndex + 1] - startCell;
     const rowNumber = rowIndex + 2;
     if (columnCount !== rawHeaders.length) {
-      const issue = buildIssue("列数不一致", rowNumber, -1, "", `期望 ${rawHeaders.length} 列，实际 ${columnCount} 列`, "");
+      const issue = createDatasetIssue("列数不一致", rowNumber, -1, "", `期望 ${rawHeaders.length} 列，实际 ${columnCount} 列`, "");
       issue.sampleRowIndex = rowIndex;
       addIssue(issues, "inconsistentRows", issue);
     }
@@ -8661,15 +8629,15 @@ async function loadIndexedCsv(file, options) {
     for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
       if (isIndexedCellEmpty(startCell + columnIndex)) emptyCount += 1;
     }
-    if (sourceColumnCount > 1 && emptyCount / sourceColumnCount >= 0.6) {
-      const issue = buildIssue("空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${sourceColumnCount}`, "");
+    if (isSparseRow(emptyCount, sourceColumnCount)) {
+      const issue = createDatasetIssue("空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${sourceColumnCount}`, "");
       issue.sampleRowIndex = rowIndex;
       addIssue(issues, "sparseRows", issue);
     }
     for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
       const byteLength = getCellByteLength(startCell + columnIndex);
-      if (byteLength >= 50000) {
-        const issue = buildIssue("超长字段", rowNumber, columnIndex, headers[columnIndex] || `Column ${columnIndex + 1}`, `至少 ${byteLength} 字节`, "");
+      if (byteLength >= INDEX_LONG_FIELD_MIN_BYTES) {
+        const issue = createDatasetIssue("超长字段", rowNumber, columnIndex, headers[columnIndex] || `Column ${columnIndex + 1}`, `至少 ${byteLength} 字节`, "");
         issue.sampleRowIndex = rowIndex;
         addIssue(issues, "longFields", issue);
       }
@@ -8678,7 +8646,7 @@ async function loadIndexedCsv(file, options) {
   await attachIssueSamples(issues);
   // 与普通路径一致：未双写的引号只有在真的切出列数不一致时才提示
   if (indexed.diagnostics.undoubledQuote && issues.inconsistentRows.some((issue) => issue.type === "列数不一致")) {
-    addIssue(issues, "inconsistentRows", buildIssue(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""));
+    addIssue(issues, "inconsistentRows", createDatasetIssue(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""));
   }
   // 告警要反映最终结果，而不是中间那遍严格解析。含未加引号 JSON、Markdown 围栏的
   // 文件在严格视角下必然"引号未闭合"，但只要修复之后每行列数都对上了，用户手里就是
@@ -8686,7 +8654,7 @@ async function loadIndexedCsv(file, options) {
   // 一次都没动过手才把它照原样报出去。口径与普通路径 parseCsvText 一致。
   const parserWarning = describeCsvParserDiagnostics(indexed.diagnostics);
   if (parserWarning && (indexed.hasUnrepairedRow || !indexed.repairedAny)) {
-    addIssue(issues, "inconsistentRows", buildIssue("复杂字段未闭合", rowCount + 1, -1, "", parserWarning, "请检查源 CSV 的引号、JSON/数组括号或 Markdown 代码块"));
+    addIssue(issues, "inconsistentRows", createDatasetIssue("复杂字段未闭合", rowCount + 1, -1, "", parserWarning, "请检查源 CSV 的引号、JSON/数组括号或 Markdown 代码块"));
   }
   reportProgress(file.size, true, "索引完成");
   return { issues };
@@ -9221,7 +9189,7 @@ async function loadIndexedJsonl(file, options) {
   delimiter = "JSON Lines";
   dataKind = "JSONL";
   rowCount = 0;
-  const issues = createIssues();
+  const issues = createDatasetIssues();
   const reportProgress = createProgressReporter(file, "JSONL", 0.42);
   const offsets = await scanJsonlLineOffsets(file, reportProgress);
   jsonlRowStarts = Uint32Array.from(offsets.starts);
@@ -9238,7 +9206,7 @@ async function loadIndexedJson(file, options = {}) {
   dataKind = "JSON";
   jsonRecordShape = "object";
   rowCount = 0;
-  const issues = createIssues();
+  const issues = createDatasetIssues();
   const reportProgress = createProgressReporter(file, "JSON", 0.48);
   const indexed = await scanJsonObjectArrayOffsets(file, reportProgress, { recordsPath: options.recordsPath });
   jsonlRowStarts = indexed.starts;
@@ -9249,7 +9217,7 @@ async function loadIndexedJson(file, options = {}) {
   // rowNumber 留 -1：被跳过的元素没有对应的表格行，填源序号会被编辑后的
   // issue 重算按行号误伤。位置写在 detail 里。
   for (const sample of indexed.skippedSamples) {
-    addIssue(issues, "inconsistentRows", buildIssue(
+    addIssue(issues, "inconsistentRows", createDatasetIssue(
       "非对象元素已跳过",
       -1,
       -1,
@@ -9260,7 +9228,7 @@ async function loadIndexedJson(file, options = {}) {
   }
   if (indexed.shape === "array" && indexed.skipped) {
     // 数组行模式下逐条列举意义不大（被跳过的多半是混进来的对象），只报总数
-    addIssue(issues, "inconsistentRows", buildIssue(
+    addIssue(issues, "inconsistentRows", createDatasetIssue(
       "非数组元素已跳过", -1, -1, "",
       `记录数组里有 ${indexed.skipped.toLocaleString()} 个元素不是数组，不能作为一行`, "",
     ));
@@ -9740,6 +9708,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
 const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+const ISSUE_SAMPLE_MAX_CHARS = 300;
+
+function createDatasetIssues(duplicateColumns = []) {
+  return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns };
+}
+
+function createDatasetIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
+  return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, ISSUE_SAMPLE_MAX_CHARS) };
+}
+
+function isSparseRow(emptyCount, columnCount, threshold = DEFAULT_EMPTY_RATIO_THRESHOLD) {
+  return columnCount > 1 && emptyCount / columnCount >= threshold;
+}
 
 function normalizeHeaders(rawHeaders, columnCount) {
   const used = new Map();
@@ -9778,43 +9759,28 @@ function appendRowIssues(issues, headers, row, index, options = {}) {
   const emptyRatioThreshold = options.emptyRatioThreshold ?? DEFAULT_EMPTY_RATIO_THRESHOLD;
   const longFieldThreshold = options.longFieldThreshold ?? DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   if (row.length !== expected) {
-    issues.inconsistentRows.push({
-      type: "列数不一致",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `期望 ${expected} 列，实际 ${row.length} 列`,
-      sample: row.join(",").slice(0, 300),
-    });
+    issues.inconsistentRows.push(createDatasetIssue(
+      "列数不一致", rowNumber, -1, "", `期望 ${expected} 列，实际 ${row.length} 列`, row.join(","),
+    ));
   }
   const emptyCount = row.filter((cell) => cell === "").length;
-  if (expected > 1 && emptyCount / expected >= emptyRatioThreshold) {
-    issues.sparseRows.push({
-      type: "空字段比例高",
-      rowNumber,
-      columnIndex: -1,
-      columnName: "",
-      detail: `空字段 ${emptyCount}/${expected}`,
-      sample: row.join(",").slice(0, 300),
-    });
+  if (isSparseRow(emptyCount, expected, emptyRatioThreshold)) {
+    issues.sparseRows.push(createDatasetIssue(
+      "空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${expected}`, row.join(","),
+    ));
   }
   row.forEach((cell, col) => {
     const text = cell == null ? "" : String(cell);
     if (text.length >= longFieldThreshold) {
-      issues.longFields.push({
-        type: "超长字段",
-        rowNumber,
-        columnIndex: col,
-        columnName: headers[col] || `Column ${col + 1}`,
-        detail: `${text.length} 字符`,
-        sample: text.slice(0, 300),
-      });
+      issues.longFields.push(createDatasetIssue(
+        "超长字段", rowNumber, col, headers[col] || `Column ${col + 1}`, `${text.length} 字符`, text,
+      ));
     }
   });
 }
 
 function analyzeRows(headers, rows, options = {}) {
-  const issues = { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: detectDuplicateHeaderIssues(headers) };
+  const issues = createDatasetIssues(detectDuplicateHeaderIssues(headers));
   rows.forEach((row, index) => appendRowIssues(issues, headers, row, index, options));
   return issues;
 }
@@ -10557,6 +10523,19 @@ self.onmessage = (event) => {
 
       const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
       const DEFAULT_ISSUE_LONG_FIELD_THRESHOLD = 50000;
+      const ISSUE_SAMPLE_MAX_CHARS = 300;
+
+      function createDatasetIssues(duplicateColumns = []) {
+        return { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns };
+      }
+
+      function createDatasetIssue(type, rowNumber, columnIndex, columnName, detail, sample) {
+        return { type, rowNumber, columnIndex, columnName, detail, sample: String(sample ?? "").slice(0, ISSUE_SAMPLE_MAX_CHARS) };
+      }
+
+      function isSparseRow(emptyCount, columnCount, threshold = DEFAULT_EMPTY_RATIO_THRESHOLD) {
+        return columnCount > 1 && emptyCount / columnCount >= threshold;
+      }
 
       function normalizeHeaders(rawHeaders, columnCount) {
         const used = new Map();
@@ -10595,43 +10574,28 @@ self.onmessage = (event) => {
         const emptyRatioThreshold = options.emptyRatioThreshold ?? DEFAULT_EMPTY_RATIO_THRESHOLD;
         const longFieldThreshold = options.longFieldThreshold ?? DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
         if (row.length !== expected) {
-          issues.inconsistentRows.push({
-            type: "列数不一致",
-            rowNumber,
-            columnIndex: -1,
-            columnName: "",
-            detail: `期望 ${expected} 列，实际 ${row.length} 列`,
-            sample: row.join(",").slice(0, 300),
-          });
+          issues.inconsistentRows.push(createDatasetIssue(
+            "列数不一致", rowNumber, -1, "", `期望 ${expected} 列，实际 ${row.length} 列`, row.join(","),
+          ));
         }
         const emptyCount = row.filter((cell) => cell === "").length;
-        if (expected > 1 && emptyCount / expected >= emptyRatioThreshold) {
-          issues.sparseRows.push({
-            type: "空字段比例高",
-            rowNumber,
-            columnIndex: -1,
-            columnName: "",
-            detail: `空字段 ${emptyCount}/${expected}`,
-            sample: row.join(",").slice(0, 300),
-          });
+        if (isSparseRow(emptyCount, expected, emptyRatioThreshold)) {
+          issues.sparseRows.push(createDatasetIssue(
+            "空字段比例高", rowNumber, -1, "", `空字段 ${emptyCount}/${expected}`, row.join(","),
+          ));
         }
         row.forEach((cell, col) => {
           const text = cell == null ? "" : String(cell);
           if (text.length >= longFieldThreshold) {
-            issues.longFields.push({
-              type: "超长字段",
-              rowNumber,
-              columnIndex: col,
-              columnName: headers[col] || `Column ${col + 1}`,
-              detail: `${text.length} 字符`,
-              sample: text.slice(0, 300),
-            });
+            issues.longFields.push(createDatasetIssue(
+              "超长字段", rowNumber, col, headers[col] || `Column ${col + 1}`, `${text.length} 字符`, text,
+            ));
           }
         });
       }
 
       function analyzeRows(headers, rows, options = {}) {
-        const issues = { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: detectDuplicateHeaderIssues(headers) };
+        const issues = createDatasetIssues(detectDuplicateHeaderIssues(headers));
         rows.forEach((row, index) => appendRowIssues(issues, headers, row, index, options));
         return issues;
       }
@@ -12127,7 +12091,7 @@ self.onmessage = (event) => {
         originalHeaders: [],
         rows: [],
         rowChunks: [],
-        issues: { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: [] },
+        issues: createDatasetIssues(),
         cellMeta: new Map(),
         excelSheetNames: [],
         xlsxConversion: null,
@@ -18014,7 +17978,7 @@ self.onmessage = (event) => {
           state.rows = createChunkedRows(result.rows || []);
           state.rowChunks = state.rows.__chunks;
         }
-        state.issues = result.issues || { inconsistentRows: [], sparseRows: [], longFields: [], duplicateColumns: [] };
+        state.issues = result.issues || createDatasetIssues();
         state.cellMeta = result.cellMeta instanceof Map
           ? result.cellMeta
           : Array.isArray(result.cellMetaEntries)

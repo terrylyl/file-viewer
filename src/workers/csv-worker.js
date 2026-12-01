@@ -1,16 +1,5 @@
 const DEFAULT_PREVIEW_LIMIT = 500;
 
-function buildIssueSummary(type, rowNumber, columnIndex, columnName, detail, sample) {
-  return {
-    type,
-    rowNumber,
-    columnIndex,
-    columnName,
-    detail,
-    sample: sample == null ? "" : String(sample).slice(0, 300),
-  };
-}
-
 function getMaxRecordColumns(records, minimumColumns = 0) {
   let maxColumns = minimumColumns;
   for (const row of records) {
@@ -267,15 +256,10 @@ function parseCsvText(text, options = {}) {
   const maxColumns = getMaxRecordColumns(recordsForAnalysis, expectedColumns);
   const headers = normalizeHeaders(rawHeaders, maxColumns);
   const rows = [];
-  const issues = {
-    inconsistentRows: [],
-    sparseRows: [],
-    longFields: [],
-    duplicateColumns: detectDuplicateHeaderIssues(rawHeaders),
-  };
+  const issues = createDatasetIssues(detectDuplicateHeaderIssues(rawHeaders));
   if (headerIndex > 0 && manualHeaderIndex < 0) {
     issues.inconsistentRows.push(
-      buildIssueSummary(
+      createDatasetIssue(
         "表头不在首行",
         1,
         -1,
@@ -291,7 +275,7 @@ function parseCsvText(text, options = {}) {
     const alternative = findCsvDelimiterAlternative(text, delimiter);
     if (alternative) {
       issues.inconsistentRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "分隔符可能判断有误",
           1,
           -1,
@@ -311,7 +295,7 @@ function parseCsvText(text, options = {}) {
     && recordsForAnalysis.some((row, index) => index > 0 && row.length !== expectedColumns);
   if (parserWarning && (hasUnrepairedRow || !repairResult.repairedAny)) {
     issues.inconsistentRows.push(
-      buildIssueSummary(
+      createDatasetIssue(
         "复杂字段未闭合",
         Math.max(2, recordsForAnalysis.length),
         -1,
@@ -327,7 +311,7 @@ function parseCsvText(text, options = {}) {
     const rowNumber = i + 1;
     if (expectedColumns > 0 && rawRow.length !== expectedColumns) {
       issues.inconsistentRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "列数不一致",
           rowNumber,
           -1,
@@ -339,9 +323,9 @@ function parseCsvText(text, options = {}) {
     }
 
     const emptyCount = rawRow.filter((cell) => cell === "").length + Math.max(0, maxColumns - rawRow.length);
-    if (maxColumns > 1 && emptyCount / maxColumns >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
+    if (isSparseRow(emptyCount, maxColumns)) {
       issues.sparseRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "空字段比例高",
           rowNumber,
           -1,
@@ -356,7 +340,7 @@ function parseCsvText(text, options = {}) {
       const value = rawRow[col] == null ? "" : String(rawRow[col]);
       if (value.length >= longFieldThreshold) {
         issues.longFields.push(
-          buildIssueSummary(
+          createDatasetIssue(
             "超长字段",
             rowNumber,
             col,
@@ -376,7 +360,7 @@ function parseCsvText(text, options = {}) {
   // 字段提前收尾。所以要等列数不一致真的出现了才提示，避免对合法文件误报。
   if (parserDiagnostics.undoubledQuote && issues.inconsistentRows.some((issue) => issue.type === "列数不一致")) {
     issues.inconsistentRows.push(
-      buildIssueSummary(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""),
+      createDatasetIssue(CSV_UNDOUBLED_QUOTE_ISSUE, 1, -1, "", CSV_UNDOUBLED_QUOTE_DETAIL, ""),
     );
   }
 
@@ -439,20 +423,15 @@ function parseJsonlText(text, options = {}) {
 
   const headers = normalizeHeaders(keyOrder, keyOrder.length);
   const rows = [];
-  const issues = {
-    inconsistentRows: [],
-    sparseRows: [],
-    longFields: [],
-    duplicateColumns: [],
-  };
+  const issues = createDatasetIssues();
 
   for (const record of records) {
     const row = keyOrder.map((key) => stringifyJsonlCellValue(record.value[key]));
     rows.push(row);
     const emptyCount = row.filter((cell) => cell === "").length;
-    if (headers.length > 1 && emptyCount / headers.length >= DEFAULT_EMPTY_RATIO_THRESHOLD) {
+    if (isSparseRow(emptyCount, headers.length)) {
       issues.sparseRows.push(
-        buildIssueSummary(
+        createDatasetIssue(
           "空字段比例高",
           record.sourceLineNumber,
           -1,
@@ -465,7 +444,7 @@ function parseJsonlText(text, options = {}) {
     row.forEach((value, columnIndex) => {
       if (value.length >= longFieldThreshold) {
         issues.longFields.push(
-          buildIssueSummary(
+          createDatasetIssue(
             "超长字段",
             record.sourceLineNumber,
             columnIndex,
