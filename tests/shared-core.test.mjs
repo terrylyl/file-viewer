@@ -68,6 +68,19 @@ test("shared CSV export quotes everything the tolerant parser would reinterpret"
   assert.equal(core.escapeCsv("```"), '"```"');
 });
 
+test("CSV speculation counts matching physical records and ignores CRLF and legacy trail bytes", () => {
+  const { createCsvSpeculationLines } = loadSharedCore("../src/shared/csv-utils.js");
+  const lines = createCsvSpeculationLines(0x7c, true);
+  lines.reset(1, false);
+  lines.track(0x7c);
+  lines.track(0x61);
+  assert.equal(lines.finishLine(0x0d, 3), false);
+  assert.equal(lines.finishLine(0x0a, 3), false);
+  for (const code of [0xba, 0x7c, 0x7c, 0x62, 0x7c, 0x63]) lines.track(code);
+  assert.equal(lines.contradictsAtEof(3), true);
+  assert.equal(lines.finishLine(0x0a, 3), true);
+});
+
 test("shared filters evaluate values consistently for main thread and worker callers", () => {
   const core = loadSharedCore("../src/shared/filters.js");
   const filters = [

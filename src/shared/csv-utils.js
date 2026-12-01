@@ -28,6 +28,115 @@ function escapeCsv(value) {
 // 超过这个字符预算就判定为误判，回滚到字段开头按标准 CSV 重新解析。
 const CSV_TOLERANCE_MAX_CHARS = 1024 * 1024;
 
+// 宽容候选吞掉的物理行同时按严格 CSV 记账。两条独立的匹配行可以反证跨行结构。
+// 使用字符码使字节路径无需解码。GB18030 的标点次字节仍按索引扫描的约定跳过。
+function createCsvSpeculationLines(delimiterCode, skipMultibyte = false) {
+  let firstLineMatchesHeader;
+  let physicalLines;
+  let skipLineFeed;
+  let fields;
+  let hasContent;
+  let fieldStarted;
+  let inQuotes;
+  let quotePending;
+  let afterQuote;
+  let invalid;
+  let endsInDelimiter;
+  let skipNext;
+
+  function resetLine() {
+    fields = 1;
+    hasContent = false;
+    fieldStarted = false;
+    inQuotes = false;
+    quotePending = false;
+    afterQuote = false;
+    invalid = false;
+    endsInDelimiter = false;
+    skipNext = false;
+  }
+
+  function reset(fieldsBeforeCandidate, insideQuotes) {
+    resetLine();
+    firstLineMatchesHeader = false;
+    physicalLines = 0;
+    skipLineFeed = false;
+    fields = fieldsBeforeCandidate + 1;
+    hasContent = true;
+    fieldStarted = true;
+    inQuotes = insideQuotes;
+  }
+
+  function track(code) {
+    hasContent = true;
+    if (skipNext) {
+      skipNext = false;
+      fieldStarted = true;
+      return;
+    }
+    if (skipMultibyte && code >= 0x81 && code <= 0xfe) {
+      skipNext = true;
+      fieldStarted = true;
+      endsInDelimiter = false;
+      return;
+    }
+    const whitespace = code === 0x20 || code === 0x09;
+    if (!whitespace) endsInDelimiter = code === delimiterCode;
+    if (invalid) return;
+    if (quotePending) {
+      quotePending = false;
+      if (code === 0x22) return;
+      inQuotes = false;
+      afterQuote = true;
+    }
+    if (inQuotes) {
+      if (code === 0x22) quotePending = true;
+      return;
+    }
+    if (code === delimiterCode) {
+      fields += 1;
+      fieldStarted = false;
+      afterQuote = false;
+      return;
+    }
+    if (afterQuote) {
+      if (!whitespace) invalid = true;
+      return;
+    }
+    if (code === 0x22 && !fieldStarted) inQuotes = true;
+    fieldStarted = true;
+  }
+
+  function matchesHeader(expectedColumns) {
+    return Boolean(expectedColumns && hasContent && !invalid && (!inQuotes || quotePending) && fields === expectedColumns);
+  }
+
+  function finishLine(code, expectedColumns) {
+    if (code === 0x0a && skipLineFeed) {
+      skipLineFeed = false;
+      return false;
+    }
+    // 以分隔符收尾的物理行可能是跨行 JSON 的续行。
+    const matches = matchesHeader(expectedColumns) && !endsInDelimiter;
+    const contradicts = physicalLines > 0 && firstLineMatchesHeader && matches;
+    if (physicalLines === 0) firstLineMatchesHeader = matches;
+    physicalLines += 1;
+    resetLine();
+    skipLineFeed = code === 0x0d;
+    return contradicts;
+  }
+
+  return {
+    reset,
+    track,
+    finishLine,
+    get isFirstLine() { return physicalLines === 0; },
+    contradictsAtEof(expectedColumns) {
+      return physicalLines > 0 && firstLineMatchesHeader && matchesHeader(expectedColumns);
+    },
+  };
+}
+
 // `{` / `[` 只有后面真的跟着 JSON 才进入结构化模式，
 // 避免 `[TODO`、`{草稿` 这类普通文本吞掉整个文件。
 function isJsonStructureLead(open, next) {
@@ -76,17 +185,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   let specStarted = false;
   let specInQuotes = false;
   let toleranceDisabled = false;
-  let specFirstLineMatchesHeader = false;
-  let specPhysicalLineIndex = 0;
-  let specLineFields = 1;
-  let specLineHasContent = false;
-  let specLineFieldStarted = false;
-  let specLineInQuotes = false;
-  let specLineQuotePending = false;
-  let specLineAfterQuote = false;
-  let specLineInvalid = false;
-  let specLineLastSignificantIsDelimiter = false;
-  let specLineSkipLineFeed = false;
+  let speculationLines;
   let sawUndoubledQuote = false;
   // 每条记录在源文本中的起止下标。位置由调用方显式传进 feed()，回滚重放时按
   // 缓冲区的原始起点回放，所以宽容模式下同样准确——同一个字符被 feed 多次也不会
@@ -109,109 +208,8 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     specRecordLength = record.length;
     specStarted = started;
     specInQuotes = inQuotes;
-    specFirstLineMatchesHeader = false;
-    specPhysicalLineIndex = 0;
-    specLineFields = specRecordLength + 1;
-    specLineHasContent = true;
-    specLineFieldStarted = true;
-    specLineInQuotes = specInQuotes;
-    specLineQuotePending = false;
-    specLineAfterQuote = false;
-    specLineInvalid = false;
-    specLineLastSignificantIsDelimiter = false;
-    specLineSkipLineFeed = false;
-  };
-
-  // 推测性解析吞掉的内容同时用严格 CSV 行状态记账。只有候选首行和后续物理行
-  // 都能独立组成表头列数，才有足够证据说明开括号只是普通文本。
-  const trackSpeculationLine = (ch) => {
-    specLineHasContent = true;
-    if (ch !== " " && ch !== "\t") specLineLastSignificantIsDelimiter = ch === delimiter;
-    if (specLineInvalid) return;
-    if (specLineQuotePending) {
-      if (ch === '"') {
-        specLineQuotePending = false;
-        return;
-      }
-      specLineQuotePending = false;
-      specLineInQuotes = false;
-      specLineAfterQuote = true;
-    }
-    if (specLineInQuotes) {
-      if (ch === '"') specLineQuotePending = true;
-      return;
-    }
-    if (specLineAfterQuote) {
-      if (ch === delimiter) {
-        specLineFields += 1;
-        specLineFieldStarted = false;
-        specLineAfterQuote = false;
-      } else if (ch !== " " && ch !== "\t") {
-        specLineInvalid = true;
-      }
-      return;
-    }
-    if (ch === delimiter) {
-      specLineFields += 1;
-      specLineFieldStarted = false;
-      return;
-    }
-    if (ch === '"') {
-      if (!specLineFieldStarted) {
-        specLineFieldStarted = true;
-        specLineInQuotes = true;
-      }
-      // 非字段起始位置的引号按普通字符处理，与关闭宽容模式后的解析行为一致。
-      return;
-    }
-    specLineFieldStarted = true;
-  };
-
-  const resetSpeculationLine = () => {
-    specLineFields = 1;
-    specLineHasContent = false;
-    specLineFieldStarted = false;
-    specLineInQuotes = false;
-    specLineQuotePending = false;
-    specLineAfterQuote = false;
-    specLineInvalid = false;
-    specLineLastSignificantIsDelimiter = false;
-  };
-
-  const speculationLineMatchesHeader = () => {
-    if (!learnedColumns || !specLineHasContent || specLineInvalid) return false;
-    if (specLineInQuotes && !specLineQuotePending) return false;
-    return specLineFields === learnedColumns;
-  };
-
-  const finishSpeculationPhysicalLine = (ch) => {
-    if (ch === "\n" && specLineSkipLineFeed) {
-      specLineSkipLineFeed = false;
-      return false;
-    }
-    const matchesHeader = speculationLineMatchesHeader();
-    if (specPhysicalLineIndex === 0) {
-      specFirstLineMatchesHeader = matchesHeader && !specLineLastSignificantIsDelimiter;
-    }
-    // 行尾停在分隔符上的行，最后一个字段是空的——那更像跨行 JSON 的续行
-    // （`"a": 1,`），不是一条自成一体的记录。首行已有这条保护，后续行同样需要。
-    const contradicts = specPhysicalLineIndex > 0
-      && specFirstLineMatchesHeader
-      && matchesHeader
-      && !specLineLastSignificantIsDelimiter;
-    specPhysicalLineIndex += 1;
-    resetSpeculationLine();
-    specLineSkipLineFeed = ch === "\r";
-    return contradicts;
-  };
-
-  const speculationContradictsHeaderAtEof = () => {
-    return (
-      specMode === "structure" &&
-      specPhysicalLineIndex > 0 &&
-      specFirstLineMatchesHeader &&
-      speculationLineMatchesHeader()
-    );
+    speculationLines ??= createCsvSpeculationLines(typeof delimiter === "string" && delimiter.length === 1 ? delimiter.charCodeAt(0) : -1);
+    speculationLines.reset(specRecordLength, specInQuotes);
   };
 
   const endSpeculation = () => {
@@ -229,7 +227,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     }
     // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
     // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-    const accept = validJson || (specInQuotes && specPhysicalLineIndex === 0);
+    const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
     if (!accept || !learnedColumns) {
       rollbackSpeculation(records);
       return;
@@ -568,12 +566,12 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         return;
       }
       if (ch === "\n" || ch === "\r") {
-        if (finishSpeculationPhysicalLine(ch)) {
+        if (speculationLines.finishLine(ch.charCodeAt(0), learnedColumns)) {
           rollbackSpeculation(records);
           return;
         }
       } else {
-        trackSpeculationLine(ch);
+        speculationLines.track(ch.charCodeAt(0));
       }
     }
     processCharacter(ch, records);
@@ -593,7 +591,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     },
     finish() {
       const records = [];
-      while (speculationContradictsHeaderAtEof()) rollbackSpeculation(records);
+      while (specMode === "structure" && speculationLines.contradictsAtEof(learnedColumns)) rollbackSpeculation(records);
       // 围栏或 JSON 候选一直到文件结束都没闭合时，回滚为标准 CSV，
       // 同时保留诊断，让调用方提示源内容可能被截断。
       if (specMode === "fence" && codeFence) rollbackSpeculation(records);

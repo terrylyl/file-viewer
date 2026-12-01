@@ -268,18 +268,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   let specFieldBracketDeficit = 0;
   let specInQuotes = false;
   let specRecordLength = 0;
-  let specFirstLineMatchesHeader = false;
-  let specPhysicalLineIndex = 0;
-  let specLineFields = 1;
-  let specLineHasContent = false;
-  let specLineFieldStarted = false;
-  let specLineInQuotes = false;
-  let specLineQuotePending = false;
-  let specLineAfterQuote = false;
-  let specLineInvalid = false;
-  let specLineLastSignificantIsDelimiter = false;
-  let specLineSkipNext = false;
-  let specLineSkipLineFeed = false;
+  let speculationLines;
   let toleranceDisabled = false;
   let sawUndoubledQuote = false;
   let diagnostics = { unclosedQuotedField: false, unclosedStructuredField: false, unclosedCodeFence: false };
@@ -319,123 +308,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     specFieldBracketDeficit = fieldBracketDeficit;
     specInQuotes = inQuotes;
     specRecordLength = currentRecord.length;
-    specFirstLineMatchesHeader = false;
-    specPhysicalLineIndex = 0;
-    specLineFields = specRecordLength + 1;
-    specLineHasContent = true;
-    specLineFieldStarted = true;
-    specLineInQuotes = specInQuotes;
-    specLineQuotePending = false;
-    specLineAfterQuote = false;
-    specLineInvalid = false;
-    specLineLastSignificantIsDelimiter = false;
-    specLineSkipNext = false;
-    specLineSkipLineFeed = false;
-  };
-
-  // 推测性解析吞掉的内容同时用严格 CSV 行状态记账。只有候选首行和后续物理行
-  // 都能独立组成表头列数，才有足够证据说明开括号只是普通文本。
-  const trackSpeculationLine = (byte) => {
-    specLineHasContent = true;
-    if (specLineSkipNext) {
-      specLineSkipNext = false;
-      specLineFieldStarted = true;
-      return;
-    }
-    if (sourceIsMultiByteLead && byte >= 0x81 && byte <= 0xfe) {
-      // GB18030 双字节字符的次字节可能与 ASCII 标点重叠，影子解析也必须跳过。
-      specLineSkipNext = true;
-      specLineFieldStarted = true;
-      specLineLastSignificantIsDelimiter = false;
-      return;
-    }
-    if (byte !== 0x20 && byte !== 0x09) specLineLastSignificantIsDelimiter = byte === delimiterByte;
-    if (specLineInvalid) return;
-    if (specLineQuotePending) {
-      if (byte === BYTE_QUOTE) {
-        specLineQuotePending = false;
-        return;
-      }
-      specLineQuotePending = false;
-      specLineInQuotes = false;
-      specLineAfterQuote = true;
-    }
-    if (specLineInQuotes) {
-      if (byte === BYTE_QUOTE) specLineQuotePending = true;
-      return;
-    }
-    if (specLineAfterQuote) {
-      if (byte === delimiterByte) {
-        specLineFields += 1;
-        specLineFieldStarted = false;
-        specLineAfterQuote = false;
-      } else if (byte !== 0x20 && byte !== 0x09) {
-        specLineInvalid = true;
-      }
-      return;
-    }
-    if (byte === delimiterByte) {
-      specLineFields += 1;
-      specLineFieldStarted = false;
-      return;
-    }
-    if (byte === BYTE_QUOTE) {
-      if (!specLineFieldStarted) {
-        specLineFieldStarted = true;
-        specLineInQuotes = true;
-      }
-      // 非字段起始位置的引号按普通字节处理，与关闭宽容模式后的解析行为一致。
-      return;
-    }
-    specLineFieldStarted = true;
-  };
-
-  const resetSpeculationLine = () => {
-    specLineFields = 1;
-    specLineHasContent = false;
-    specLineFieldStarted = false;
-    specLineInQuotes = false;
-    specLineQuotePending = false;
-    specLineAfterQuote = false;
-    specLineInvalid = false;
-    specLineLastSignificantIsDelimiter = false;
-    specLineSkipNext = false;
-  };
-
-  const speculationLineMatchesHeader = () => {
-    if (!expectedColumns || !specLineHasContent || specLineInvalid) return false;
-    if (specLineInQuotes && !specLineQuotePending) return false;
-    return specLineFields === expectedColumns;
-  };
-
-  const finishSpeculationPhysicalLine = (byte) => {
-    if (byte === BYTE_LINE_FEED && specLineSkipLineFeed) {
-      specLineSkipLineFeed = false;
-      return false;
-    }
-    const matchesHeader = speculationLineMatchesHeader();
-    if (specPhysicalLineIndex === 0) {
-      specFirstLineMatchesHeader = matchesHeader && !specLineLastSignificantIsDelimiter;
-    }
-    // 行尾停在分隔符上的行更像跨行 JSON 的续行，不是自成一体的记录；
-    // 首行已有这条保护，后续行同样需要。
-    const contradicts = specPhysicalLineIndex > 0
-      && specFirstLineMatchesHeader
-      && matchesHeader
-      && !specLineLastSignificantIsDelimiter;
-    specPhysicalLineIndex += 1;
-    resetSpeculationLine();
-    specLineSkipLineFeed = byte === BYTE_CARRIAGE_RETURN;
-    return contradicts;
-  };
-
-  const speculationContradictsHeaderAtEof = () => {
-    return (
-      specMode === "structure" &&
-      specPhysicalLineIndex > 0 &&
-      specFirstLineMatchesHeader &&
-      speculationLineMatchesHeader()
-    );
+    speculationLines ??= createCsvSpeculationLines(delimiterByte, sourceIsMultiByteLead);
+    speculationLines.reset(specRecordLength, specInQuotes);
   };
 
   const endSpeculation = () => {
@@ -453,7 +327,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     }
     // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
     // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-    const accept = validJson || (specInQuotes && specPhysicalLineIndex === 0);
+    const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
     if (!accept || !expectedColumns) {
       rollbackSpeculation();
       return;
@@ -810,12 +684,12 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
       specBytes[specLength] = byte;
       specLength += 1;
       if (byte === BYTE_LINE_FEED || byte === BYTE_CARRIAGE_RETURN) {
-        if (finishSpeculationPhysicalLine(byte)) {
+        if (speculationLines.finishLine(byte, expectedColumns)) {
           rollbackSpeculation();
           return;
         }
       } else {
-        trackSpeculationLine(byte);
+        speculationLines.track(byte);
       }
     }
     processByte(byte, offset);
@@ -833,7 +707,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
       return records.splice(0, records.length);
     },
     finish(endOffset) {
-      while (speculationContradictsHeaderAtEof()) rollbackSpeculation();
+      while (specMode === "structure" && speculationLines.contradictsAtEof(expectedColumns)) rollbackSpeculation();
       // 围栏到文件末尾都没闭合，几乎一定是把单元格里的 ``` 当成了代码块。
       if (specMode === "fence" && codeFence) rollbackSpeculation();
       if (structurePendingQuote) {
