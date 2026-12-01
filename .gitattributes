@@ -1,0 +1,4 @@
+/vendor/xlsx.full.min.js -text
+/index.template.html text eol=lf
+/index.html text eol=lf
+/tests/fixtures/*.csv -text
