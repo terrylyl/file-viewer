@@ -97,6 +97,6 @@ git restore index.template.html src scripts/build-single-html.mjs docs/single-ht
 - `index.html` 是生成物，也是最终单文件分发物。
 - `src/` 是维护源码，不需要发给最终使用者。
 - 这个方案没有引入 bundler；构建脚本只是读取文件并做文本内联。
-- 构建脚本会校验所有模板占位符都被替换，避免生成缺少 Worker 或主脚本的半成品。
+- `scriptSources` 声明每个脚本目标的输入片段。模板中的每个已声明占位符必须恰好出现一次，构建会拒绝未知占位符。
 - Git 固定单页模板和产物的 LF 换行，并按原始字节检出 SheetJS 和 CSV 测试夹具。CI 同时在 Linux 和启用 `core.autocrlf` 的 Windows 上验证构建。
 - 修改 `index.html` 后再运行 `npm run build` 会被 `src/` 重新覆盖，所以后续维护应优先修改 `src/`。

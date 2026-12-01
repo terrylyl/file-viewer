@@ -102,7 +102,7 @@ node --test
 - 提交与 tag 会由 [GitHub Actions](.github/workflows/ci.yml) 构建、测试并校验 `index.html` 与源码一致；`v*` tag 会生成带 SHA-256 校验文件的 GitHub Release。
 - 执行 `npm run package` 可在 `dist/` 生成只包含最终 `index.html` 的发布 zip，以及 zip 的 SHA-256 校验文件；许可证、第三方声明、SBOM、变更日志和安全说明随仓库源码维护。
 - 安全问题请遵循 [SECURITY.md](SECURITY.md)，不要在公开 issue 中上传敏感表格或复现数据。
-- Excel 使用的 SheetJS Community Edition `0.18.5` 已随源码固化在 `vendor/xlsx.full.min.js`；构建会校验其 SHA-256 为 `c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99`，不通过则拒绝生成发布物。
+- Excel 使用的 SheetJS Community Edition `0.18.5` 随源码保存在 `vendor/xlsx.full.min.js`。构建按 SBOM 中的 SHA-256 校验原始字节，校验通过后才生成发布物。 [SBOM](sbom.cdx.json)
 - 发布页内置 CSP：禁止页面建立外连（`connect-src 'none'`），只允许应用脚本的构建期哈希和 Blob Worker。部署说明见 [docs/deployment-security.md](docs/deployment-security.md)。
 
 ## 数据隐私
@@ -230,11 +230,11 @@ node --test
 
 Excel 的 XLSX/XLS 结构是压缩包加 XML 或二进制工作簿，项目将 SheetJS Community Edition `0.18.5` 固定为构建期依赖：
 
-1. `vendor/xlsx.full.min.js` 是源码的一部分，其 SHA-256 由构建脚本固定校验。
+1. `vendor/xlsx.full.min.js` 是源码的一部分。构建使用 SBOM 中的 SHA-256 校验该文件。 [SBOM](sbom.cdx.json)
 2. 构建时该文件只被内联到 `excel-worker-source`；主线程不执行 SheetJS，运行时也没有 CDN fallback。
 3. `index.html` 可离线使用；Excel Worker 仅处理主线程明确传入的文件字节。
 
-如需升级 SheetJS，必须同时更新经过审查的 `vendor/xlsx.full.min.js`、`scripts/build-single-html.mjs` 中的哈希、[SBOM](sbom.cdx.json)、[第三方声明](THIRD_PARTY_NOTICES.md)和测试。
+升级 SheetJS 时，同步更新经过审查的依赖文件、SBOM、第三方声明和测试。 [SheetJS 升级要求](docs/deployment-security.md)
 
 CSV、TSV、TXT 和 JSONL 功能不依赖任何第三方库。
 

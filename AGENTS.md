@@ -31,7 +31,7 @@
 ## 构建与运行时约束
 
 - 修改源码或模板后，将重新生成的 `index.html` 与源文件一并纳入提交。CI 在构建和测试后执行 `git diff --exit-code -- index.html`。
-- `scripts/build-single-html.mjs` 按固定顺序内联浏览器脚本。`src/app/`、`src/shared/` 和 `src/workers/` 中的脚本片段禁止使用 `import` 或 `export`。新增片段时更新构建脚本的 `sources` 和相关 HTML 契约测试。
+- `scripts/build-single-html.mjs` 的 `scriptSources` 声明各运行目标的源码与顺序。`src/app/`、`src/shared/` 和 `src/workers/` 中的脚本片段禁止使用 `import` 或 `export`。新增片段时更新对应运行目标与相关行为测试。
 - 主线程的 `src/app/` 片段保持 `state.js` 最先、`main.js` 最后。事件绑定与启动逻辑放在 `main.js`。共享逻辑保持无副作用，避免依赖 DOM。
 - 数据导入统一通过 `setDataset(result)` 写入状态，视图重算统一走 `recomputeView()`。修改数据、渲染或异步查询时，按架构文档核对缓存失效和过期响应保护。 [架构说明](docs/architecture.md)
 
@@ -61,4 +61,4 @@ PR 应包含简洁说明、已执行的测试、相关 issue 链接；涉及 UI 
 
 应用在浏览器本地处理用户文件。构建生成脚本哈希和 CSP，运行时由 `connect-src 'none'` 禁止外连。未经明确讨论，不要新增上传、远程处理或运行时外连。恢复草稿仅保存改动单元格的坐标、值及匹配所需的文件元数据。 [部署安全说明](docs/deployment-security.md)
 
-SheetJS 从 `vendor/xlsx.full.min.js` 读取，构建时校验 SHA-256 后内联到 Excel Worker。升级时按部署安全文档同步更新依赖文件、哈希、SBOM、第三方声明、变更日志和测试。任何依赖或隐私影响变化都需要记录清楚。 [SheetJS 升级要求](docs/deployment-security.md)
+SheetJS 从 `vendor/xlsx.full.min.js` 读取，构建按 SBOM 中的 SHA-256 校验原始字节后内联到 Excel Worker。升级时按部署安全文档同步更新依赖文件、SBOM 中的哈希、第三方声明、变更日志和测试。任何依赖或隐私影响变化都需要记录清楚。 [SheetJS 升级要求](docs/deployment-security.md)

@@ -2,7 +2,7 @@
 
 ## SheetJS Community Edition 0.18.5
 
-Excel import and XLSX export use the reviewed `vendor/xlsx.full.min.js` build input. Version `0.18.5` is verified during every build with SHA-256 `c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99` and is embedded only inside the Excel Worker. The release has no CDN or other runtime script fallback.
+Excel import and XLSX export use the reviewed `vendor/xlsx.full.min.js` build input, version `0.18.5`. Every build verifies the file against the SHA-256 recorded in the SBOM and embeds it only in the Excel Worker. [SBOM](sbom.cdx.json)
 
 SheetJS Community Edition -- https://sheetjs.com/
 Copyright (C) 2012-present SheetJS LLC

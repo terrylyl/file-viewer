@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
+
+const buildScript = fileURLToPath(new URL("../scripts/build-single-html.mjs", import.meta.url));
+
+function createBuildFixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "file-viewer-build-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const path of ["index.template.html", "sbom.cdx.json", "src", "vendor"]) {
+    cpSync(new URL(`../${path}`, import.meta.url), join(cwd, path), { recursive: true });
+  }
+  return {
+    read: (path) => readFileSync(join(cwd, path), "utf8"),
+    write: (path, data) => writeFileSync(join(cwd, path), data),
+    build: () => spawnSync(process.execPath, [buildScript], { cwd, encoding: "utf8" }),
+  };
+}
+
+test("build inserts fragment text literally, including JavaScript replacement patterns", (t) => {
+  const { read, write, build } = createBuildFixture(t);
+  const source = "const BUILD_LITERAL_EXAMPLE = \"$& and $$\";";
+  write("src/app/state.js", `${source}\n${read("src/app/state.js")}`);
+  const result = build();
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(read("index.html").includes(source));
+});
+
+test("build rejects missing, duplicate and unknown template slots", (t) => {
+  const { read, write, build } = createBuildFixture(t);
+  const template = read("index.template.html");
+  const marker = "/*__APP_JS__*/";
+  for (const [updated, error] of [
+    [template.replace(marker, ""), /Missing template placeholder.*APP_JS/],
+    [template.replace(marker, marker.repeat(2)), /Duplicate template placeholder.*APP_JS/],
+    [template.replace(marker, "/*__UNRECOGNIZED__*/"), /Unknown template placeholder.*UNRECOGNIZED/],
+  ]) {
+    write("index.template.html", updated);
+    const result = build();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, error);
+  }
+});
+
+test("build rejects a changed SheetJS asset against its recorded checksum", (t) => {
+  const { read, write, build } = createBuildFixture(t);
+  const path = "vendor/xlsx.full.min.js";
+  write(path, `${read(path)}\n// modified\n`);
+  const result = build();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /SheetJS integrity check failed/);
+});
+
+test("shared fragments load independently in a classic script without host facilities", () => {
+  const directory = new URL("../src/shared/", import.meta.url);
+  for (const name of readdirSync(directory).filter((name) => name.endsWith(".js"))) {
+    const source = readFileSync(new URL(name, directory), "utf8");
+    const script = new Script(source, { filename: name });
+    assert.doesNotThrow(() => script.runInNewContext());
+  }
+});

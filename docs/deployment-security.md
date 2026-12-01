@@ -10,4 +10,4 @@ For static hosting, preserve the generated CSP meta tag exactly. If the hosting 
 
 `frame-ancestors` is effective only when sent as an HTTP header, so deployments that must prevent framing should add the generated policy as a response header. Test the deployed page after every build because the application script hash changes whenever its source changes.
 
-The Excel dependency is `vendor/xlsx.full.min.js` (SheetJS Community Edition `0.18.5`). The build verifies SHA-256 `c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99`; never replace that file without updating the hash, SBOM, third-party notice, changelog, and tests in the same reviewed change.
+The Excel dependency is `vendor/xlsx.full.min.js` (SheetJS Community Edition `0.18.5`). The build verifies its raw bytes using the SheetJS component's `file-viewer:sha256` property in the SBOM. Update that property, the remaining component metadata, the third-party notice, the changelog, and the tests together when replacing the file. [SBOM](../sbom.cdx.json)

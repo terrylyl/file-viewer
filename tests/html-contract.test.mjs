@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const buildScript = readFileSync(new URL("../scripts/build-single-html.mjs", import.meta.url), "utf8");
 const releaseScript = readFileSync(new URL("../scripts/create-release.mjs", import.meta.url), "utf8");
 const ciWorkflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 const sbom = JSON.parse(readFileSync(new URL("../sbom.cdx.json", import.meta.url), "utf8"));
@@ -969,16 +968,9 @@ test("filtered export can split output into multiple part files", () => {
 // 拆分规划是纯函数（src/shared/export-split.js，由 tests/export-split.test.mjs 单测），
 // 这里只钉住它确实被内联进主线程、且导出管线走的是范围而不是旧的均分公式。
 test("export splitting is planned by row ranges instead of an inline even-split formula", () => {
-  assert.match(buildScript, /sharedExportSplit:\s*"src\/shared\/export-split\.js"/, "build should list the split planner source");
-  assert.match(
-    buildScript,
-    /const app = composeSource\([^)]*sharedExportSplit,\s*\.\.\.appSources\)/,
-    "the split planner belongs to the main thread script",
-  );
-  for (const workerBundle of ["csvWorkerSource", "queryWorker", "largeDataWorker", "excelWorker"]) {
-    const line = buildScript.split("\n").find((text) => text.includes(`const ${workerBundle} = composeSource(`));
-    assert.ok(line, `missing ${workerBundle} composition`);
-    assert.doesNotMatch(line, /sharedExportSplit/, `${workerBundle} does not need the export split planner`);
+  const workerScripts = html.matchAll(/<script id="([^"]+)" type="text\/plain">([\s\S]*?)<\/script>/g);
+  for (const [, id, source] of workerScripts) {
+    assert.doesNotMatch(source, /function resolveExportSplitRanges\(/, `${id} does not need the export split planner`);
   }
   assert.doesNotMatch(
     html,
@@ -1303,34 +1295,16 @@ test("inline application script parses", () => {
   }
 });
 
-test("build script validates all template placeholders", () => {
-  for (const placeholder of [
-    "/*__INLINE_CSS__*/",
-    "/*__CSV_WORKER__*/",
-    "/*__QUERY_WORKER__*/",
-    "/*__EXCEL_WORKER__*/",
-    "/*__LARGE_DATA_WORKER__*/",
-    "/*__APP_JS__*/",
-    "/*__CSP__*/",
-  ]) {
-    assert.ok(buildScript.includes(placeholder), `build script should validate ${placeholder}`);
-  }
-  assert.match(buildScript, /remainingPlaceholders\.length/, "build script should fail when any placeholder remains");
-});
-
 test("Excel dependency is pinned, verified, and constrained by CSP", () => {
-  assert.match(buildScript, /SHEETJS_SHA256\s*=\s*"c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99"/, "SheetJS hash must be fixed in the build");
-  assert.match(buildScript, /SheetJS integrity check failed/, "build must reject a modified SheetJS asset");
   assert.match(html, /Content-Security-Policy/, "single-file distribution needs a CSP");
   assert.match(html, /connect-src 'none'/, "CSP should block outbound connections");
   assert.match(html, /worker-src blob:/, "CSP should allow only generated Workers");
   assert.doesNotMatch(html, /cdn\.jsdelivr\.net/, "distribution must not retain a CDN endpoint");
   const vendor = readFileSync(new URL("../vendor/xlsx.full.min.js", import.meta.url));
-  assert.equal(
-    createHash("sha256").update(vendor).digest("hex"),
-    "c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99",
-    "vendored SheetJS asset must match the build-time integrity hash",
-  );
+  const sheetJs = vendor.toString("utf8");
+  const excelMatch = html.match(/<script id="excel-worker-source" type="text\/plain">([\s\S]*?)<\/script>/);
+  assert.ok(excelMatch?.[1].includes(sheetJs), "Excel Worker must embed the verified asset");
+  assert.equal(html.indexOf(sheetJs), html.lastIndexOf(sheetJs), "only the Excel Worker may embed SheetJS");
   const appMatch = html.match(/<script>\n([\s\S]*?)\n    <\/script>/);
   const cspHash = html.match(/script-src 'sha256-([^']+)'/);
   assert.ok(appMatch && cspHash, "CSP must authorize the generated application script by hash");
@@ -1341,36 +1315,20 @@ test("Excel dependency is pinned, verified, and constrained by CSP", () => {
   );
 });
 
-test("build script composes application source fragments in dependency order", () => {
-  const appSources = [
-    "src/app/state.js",
-    "src/app/row-store.js",
-    "src/app/large-data.js",
-    "src/app/file-io.js",
-    "src/app/xlsx-zip.js",
-    "src/app/dialogs.js",
-    "src/app/filtering.js",
-    "src/app/view-query.js",
-    "src/app/profile.js",
-    "src/app/table.js",
-    "src/app/resize.js",
-    "src/app/editing.js",
-    "src/app/recovery-draft.js",
-    "src/app/clipboard.js",
-    "src/app/content-preview.js",
-    "src/app/columns.js",
-    "src/app/import.js",
-    "src/app/export.js",
-    "src/app/main.js",
-  ];
-  let previousIndex = -1;
-  for (const source of appSources) {
-    const sourceIndex = buildScript.indexOf(`\"${source}\"`);
-    assert.ok(sourceIndex > previousIndex, `${source} should be listed after the previous application fragment`);
-    previousIndex = sourceIndex;
+test("generated application contains every app fragment between state and startup", () => {
+  const appDirectory = new URL("../src/app/", import.meta.url);
+  const application = html.match(/<script>\n([\s\S]*?)\n    <\/script>/)?.[1].replace(/^ {6}/gm, "");
+  assert.ok(application, "missing generated application script");
+  const positions = new Map();
+  for (const name of readdirSync(appDirectory).filter((name) => name.endsWith(".js"))) {
+    const source = readFileSync(new URL(name, appDirectory), "utf8").replace(/\r\n/g, "\n").trimEnd();
+    const position = application.indexOf(source);
+    assert.ok(position >= 0, `missing application fragment ${name}`);
+    assert.equal(position, application.lastIndexOf(source), `duplicate application fragment ${name}`);
+    positions.set(name, position);
   }
-  assert.match(buildScript, /Promise\.all\(sources\.app\.map\(readSource\)\)/, "application fragments should load together");
-  assert.match(buildScript, /\.\.\.appSources/, "all application fragments should be composed into the inline script");
+  assert.equal(positions.get("state.js"), Math.min(...positions.values()));
+  assert.equal(positions.get("main.js"), Math.max(...positions.values()));
 });
 
 test("column profiling runs in the query worker and exposes filter actions", () => {

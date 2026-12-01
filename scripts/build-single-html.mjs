@@ -3,17 +3,26 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const templatePath = "index.template.html";
 const outputPath = "index.html";
+const sheetJsPath = "vendor/xlsx.full.min.js";
 
-const sources = {
-  css: "src/styles.css",
-  sharedColumnProfile: "src/shared/column-profile.js",
-  sharedFilters: "src/shared/filters.js",
-  sharedIssues: "src/shared/issues.js",
-  sharedCsvUtils: "src/shared/csv-utils.js",
-  sharedExcelUtils: "src/shared/excel-utils.js",
-  // 只进主线程脚本：拆分规划是导出专用的，4 个 Worker 都不需要它
-  sharedExportSplit: "src/shared/export-split.js",
-  app: [
+const scriptSources = {
+  CSV_WORKER: ["src/shared/issues.js", "src/shared/csv-utils.js", "src/workers/csv-worker.js"],
+  QUERY_WORKER: ["src/shared/column-profile.js", "src/shared/filters.js", "src/workers/query-worker.js"],
+  LARGE_DATA_WORKER: [
+    "src/shared/column-profile.js",
+    "src/shared/filters.js",
+    "src/shared/issues.js",
+    "src/shared/csv-utils.js",
+    "src/workers/large-data-worker.js",
+  ],
+  EXCEL_WORKER: [sheetJsPath, "src/shared/issues.js", "src/shared/excel-utils.js", "src/workers/excel-worker.js"],
+  APP_JS: [
+    "src/shared/column-profile.js",
+    "src/shared/filters.js",
+    "src/shared/issues.js",
+    "src/shared/csv-utils.js",
+    "src/shared/excel-utils.js",
+    "src/shared/export-split.js",
     "src/app/state.js",
     "src/app/row-store.js",
     "src/app/large-data.js",
@@ -34,79 +43,57 @@ const sources = {
     "src/app/export.js",
     "src/app/main.js",
   ],
-  csvWorker: "src/workers/csv-worker.js",
-  queryWorker: "src/workers/query-worker.js",
-  largeDataWorker: "src/workers/large-data-worker.js",
-  excelWorker: "src/workers/excel-worker.js",
-  sheetJs: "vendor/xlsx.full.min.js",
 };
-
-const SHEETJS_SHA256 = "c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99";
 
 function normalizeNewlines(text) {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n$/, "");
 }
 
-function indentBlock(text, prefix) {
-  return normalizeNewlines(text)
-    .split("\n")
-    .map((line) => (line ? `${prefix}${line}` : ""))
-    .join("\n");
+function indentBlock(text) {
+  return text.split("\n").map((line) => (line ? `      ${line}` : "")).join("\n");
+}
+
+async function readSheetJs(path) {
+  const [bytes, sbomSource] = await Promise.all([readFile(path), readFile("sbom.cdx.json", "utf8")]);
+  const component = JSON.parse(sbomSource).components.find(({ purl }) => purl?.startsWith("pkg:npm/xlsx@"));
+  const expectedHash = component?.properties?.find(({ name }) => name === "file-viewer:sha256")?.value;
+  if (!expectedHash || !/^[a-f0-9]{64}$/.test(expectedHash)) {
+    throw new Error("Missing or invalid SheetJS SHA-256 in sbom.cdx.json.");
+  }
+  const actualHash = createHash("sha256").update(bytes).digest("hex");
+  if (actualHash !== expectedHash) {
+    throw new Error(`SheetJS integrity check failed: expected ${expectedHash}, received ${actualHash}.`);
+  }
+  return bytes.toString("utf8");
 }
 
 async function readSource(path) {
-  return normalizeNewlines(await readFile(path, "utf8"));
+  return path === sheetJsPath ? readSheetJs(path) : normalizeNewlines(await readFile(path, "utf8"));
 }
 
-function composeSource(...parts) {
-  return parts.filter(Boolean).join("\n\n");
+function fillTemplate(template, blocks) {
+  const remaining = new Set(Object.keys(blocks));
+  const html = template.replace(/\/\*__(\w+)__\*\//g, (placeholder, key) => {
+    if (!Object.hasOwn(blocks, key)) throw new Error(`Unknown template placeholder: ${placeholder}`);
+    if (!remaining.delete(key)) throw new Error(`Duplicate template placeholder: ${placeholder}`);
+    return blocks[key];
+  });
+  if (remaining.size) throw new Error(`Missing template placeholder: ${[...remaining].join(", ")}`);
+  return html;
 }
 
-const [
-  template,
-  css,
-  sharedColumnProfile,
-  sharedFilters,
-  sharedIssues,
-  sharedCsvUtils,
-  sharedExcelUtils,
-  sharedExportSplit,
-  appSources,
-  csvWorker,
-  queryWorkerSource,
-  largeDataWorkerSource,
-  excelWorkerSource,
-] = await Promise.all([
+const paths = new Set(Object.values(scriptSources).flat());
+const [template, css, sourceEntries] = await Promise.all([
   readFile(templatePath, "utf8"),
-  readSource(sources.css),
-  readSource(sources.sharedColumnProfile),
-  readSource(sources.sharedFilters),
-  readSource(sources.sharedIssues),
-  readSource(sources.sharedCsvUtils),
-  readSource(sources.sharedExcelUtils),
-  readSource(sources.sharedExportSplit),
-  Promise.all(sources.app.map(readSource)),
-  readSource(sources.csvWorker),
-  readSource(sources.queryWorker),
-  readSource(sources.largeDataWorker),
-  readSource(sources.excelWorker),
+  readSource("src/styles.css"),
+  Promise.all([...paths].map(async (path) => [path, await readSource(path)])),
 ]);
-
-const app = composeSource(sharedColumnProfile, sharedFilters, sharedIssues, sharedCsvUtils, sharedExcelUtils, sharedExportSplit, ...appSources);
-const csvWorkerSource = composeSource(sharedIssues, sharedCsvUtils, csvWorker);
-const queryWorker = composeSource(sharedColumnProfile, sharedFilters, queryWorkerSource);
-const largeDataWorker = composeSource(sharedColumnProfile, sharedFilters, sharedIssues, sharedCsvUtils, largeDataWorkerSource);
-
-const sheetJs = await readFile(sources.sheetJs, "utf8");
-const sheetJsHash = createHash("sha256").update(sheetJs).digest("hex");
-if (sheetJsHash !== SHEETJS_SHA256) {
-  throw new Error(`SheetJS integrity check failed: expected ${SHEETJS_SHA256}, received ${sheetJsHash}.`);
-}
-const excelWorker = composeSource(sheetJs, sharedIssues, sharedExcelUtils, excelWorkerSource);
-const inlineApp = indentBlock(app, "      ");
-const inlineAppHash = createHash("sha256")
-  .update(`\n${inlineApp}\n    `)
-  .digest("base64");
+const sourceByPath = new Map(sourceEntries);
+const scripts = Object.fromEntries(Object.entries(scriptSources).map(([key, paths]) =>
+  [key, paths.map((path) => sourceByPath.get(path)).filter(Boolean).join("\n\n")],
+));
+scripts.APP_JS = indentBlock(scripts.APP_JS);
+const inlineAppHash = createHash("sha256").update(`\n${scripts.APP_JS}\n    `).digest("base64");
 const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'sha256-${inlineAppHash}'`,
@@ -120,29 +107,6 @@ const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-const html = template
-  .replace("/*__INLINE_CSS__*/", indentBlock(css, "      "))
-  .replace("/*__CSV_WORKER__*/", csvWorkerSource)
-  .replace("/*__QUERY_WORKER__*/", queryWorker)
-  .replace("/*__LARGE_DATA_WORKER__*/", largeDataWorker)
-  .replace("/*__EXCEL_WORKER__*/", () => excelWorker)
-  .replace("/*__APP_JS__*/", inlineApp)
-  .replace("/*__CSP__*/", contentSecurityPolicy);
-
-const placeholders = [
-  "/*__INLINE_CSS__*/",
-  "/*__CSV_WORKER__*/",
-  "/*__QUERY_WORKER__*/",
-  "/*__LARGE_DATA_WORKER__*/",
-  "/*__EXCEL_WORKER__*/",
-  "/*__APP_JS__*/",
-  "/*__CSP__*/",
-];
-
-const remainingPlaceholders = placeholders.filter((placeholder) => html.includes(placeholder));
-if (remainingPlaceholders.length) {
-  throw new Error(`Build failed: unreplaced placeholders remain: ${remainingPlaceholders.join(", ")}`);
-}
-
+const html = fillTemplate(template, { INLINE_CSS: indentBlock(css), ...scripts, CSP: contentSecurityPolicy });
 await writeFile(outputPath, html.endsWith("\n") ? html : `${html}\n`);
 console.log(`Built ${outputPath} from split sources.`);
