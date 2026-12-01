@@ -178,7 +178,7 @@ function openClipboardImportPopover(anchor) {
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeAddColumnPopover();
   closeConcatenateColumnPopover();
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   closeContextMenu();
   els.clipboardImportPopover.classList.add("open");
   els.clipboardImportButton.setAttribute("aria-expanded", "true");

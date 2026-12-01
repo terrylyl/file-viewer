@@ -725,7 +725,7 @@ function renderHeader() {
     filterButton.addEventListener("mousedown", (event) => event.stopPropagation());
     filterButton.addEventListener("click", (event) => {
       event.stopPropagation();
-      openColumnFilterMenu(event.currentTarget, col);
+      columnFilterMenu.open(event.currentTarget, col);
     });
 
     const handle = document.createElement("span");

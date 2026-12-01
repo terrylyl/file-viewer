@@ -52,7 +52,7 @@ function openColumnProfile(columnIndex) {
   state.cellEdit = null;
   state.profileColumnIndex = index;
   state.detailMode = "profile";
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   if (els.detailPanel.classList.contains("collapsed")) toggleDetailPanel();
   renderDetail();
 }

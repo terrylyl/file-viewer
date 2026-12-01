@@ -31,6 +31,7 @@ src/app/editing.js
 src/app/recovery-draft.js
 src/app/clipboard.js
 src/app/content-preview.js
+src/app/column-filter-menu.js
 src/app/columns.js
 src/app/import.js
 src/app/export.js

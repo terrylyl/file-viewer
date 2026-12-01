@@ -42,7 +42,8 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/recovery-draft.js`: local edit-recovery drafts and the leave-page guard.
 - `src/app/clipboard.js`: copying selections, clipboard import, and pasting into custom columns.
 - `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
-- `src/app/columns.js`: column filter popovers, column overview, derived/concatenated columns, rename, and deletion.
+- `src/app/column-filter-menu.js` 管理列筛选弹层、活动列、搜索草稿和界面事件的行为。
+- `src/app/columns.js` 管理列概览、派生与拼接列、列重命名和删除。
 - `src/app/import.js`: dataset setup and CSV, JSON, JSONL, and Excel import orchestration.
 - `src/app/export.js`: filtered CSV/XLSX export and split-range planning UI.
 - `src/app/main.js`: command palette, workspace shortcuts, event wiring, and application startup.
@@ -189,7 +190,7 @@ Important `state` groups:
 | Dataset | `headers`, `originalHeaders`, `rows`, `rowChunks`, `issues`, `cellMeta`, `file` | Canonical table data and metadata. |
 | Excel | `excelWorker`, `excelSheetNames`, `activeSheetName`, `xlsxConversion` | The Worker owns SheetJS and workbook state; the main thread never retains a SheetJS workbook. |
 | View | `viewIndices`, `rowPositionMap`, `matchedRows`, `visibleColumns`, `columnOrder`, `columnWidths`, `hiddenRows`, `sort`, `rowWindow` | Defines which rows/columns are visible, ordered, excluded, and finally sliced. |
-| Filtering | `columnFilters`, `duplicateFilters`, `columnValueCache`, `columnValuePending`, `columnValueTokens`, `columnValueTokenCounter`, `columnFilterMenu` | Column value lists may be computed asynchronously per column; duplicate filters are group-level conditions. |
+| Filtering | `columnFilters`, `duplicateFilters`, `columnValueCache`, `columnValuePending`, `columnValueTokens`, `columnValueTokenCounter` | 已提交的过滤条件和异步列值缓存。活动列与菜单搜索草稿由 `columnFilterMenu` 私有管理。 |
 | Editing | `selected`, `cellEdit`, `editedCells`, `manualHighlights`, `undoStack`, `redoStack` | Cell editing, highlight state, and undo/redo history. |
 | Recovery | `datasetRecoveryKey`, `pendingRecoveryDraft`, `recoveryDraftSaveTimer`, `hasBeforeUnloadGuard` | Local edit draft, matching state, delayed persistence, and leave-page protection. |
 | Selection | `selectionAnchor`, `selectionRange`, `selectionDrag` | Spreadsheet-style cell, row, column, and all-table selection. |
@@ -473,6 +474,7 @@ src/
 │  ├─ recovery-draft.js
 │  ├─ clipboard.js
 │  ├─ content-preview.js
+│  ├─ column-filter-menu.js
 │  ├─ columns.js
 │  ├─ import.js
 │  ├─ export.js

@@ -54,7 +54,7 @@ function requestColumnUniqueValues(columnIndex) {
 
 // 两个 Worker 的唯一值回执都走这里：完成、失败、被取消三条路径都要释放该列的 pending，
 // 否则 requestColumnUniqueValues 会一直以为请求还在路上而拒绝重发。
-function applyColumnValueReply(message) {
+function applyColumnValueReply(message, onSettled) {
   const type = String(message.type || "");
   if (!type.startsWith("unique-values-")) return false;
   const columnKey = String(message.columnIndex);
@@ -66,10 +66,7 @@ function applyColumnValueReply(message) {
     if (message.truncated) state.columnValueTruncated.add(columnKey);
     else state.columnValueTruncated.delete(columnKey);
   }
-  if (state.columnFilterMenu.columnIndex !== message.columnIndex) return true;
-  if (type === "unique-values-error") els.columnFilterSummary.textContent = `本列值统计失败：${message.message}`;
-  // 被取消时菜单还停在这一列，重新渲染会重新发起统计。
-  else renderColumnFilterValues();
+  onSettled(message.columnIndex, type === "unique-values-error" ? message.message : undefined);
   return true;
 }
 
@@ -451,7 +448,7 @@ function showHiddenRows() {
   const restoredCount = previousHiddenRows.size;
   state.hiddenRows = new Set();
   recomputeView();
-  renderColumnFilterValues();
+  columnFilterMenu.refresh();
   if (restoredCount) {
     showToast(`已恢复 ${restoredCount.toLocaleString()} 个已排除行`, {
       actionLabel: "撤销",
@@ -471,7 +468,7 @@ function clearAllFilters() {
   els.searchInput.value = "";
   els.searchColumnSelect.value = "-1";
   els.matchedOnlyInput.checked = false;
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   closeRowFilterPopover();
   recomputeView();
   renderDetail();
@@ -529,7 +526,7 @@ function openRowFilterPopover(anchor = els.rowFilterButton) {
   closeClipboardImportPopover();
   closeAddColumnPopover();
   closeConcatenateColumnPopover();
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   closeExportPopover();
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");

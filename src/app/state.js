@@ -295,7 +295,6 @@ const state = {
   detailMode: "cell",
   profileColumnIndex: -1,
   customColumns: new Set(),
-  columnFilterMenu: { columnIndex: -1, query: "" },
   concatenateColumnItems: [],
   concatenateSchemes: [],
   concatenateDragIndex: -1,

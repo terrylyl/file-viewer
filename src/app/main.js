@@ -227,8 +227,7 @@ const debouncedSearch = debounce(() => {
 }, 180);
 
 const debouncedColumnFilterSearch = debounce(() => {
-  state.columnFilterMenu.query = els.columnFilterSearchInput.value;
-  renderColumnFilterValues();
+  columnFilterMenu.search(els.columnFilterSearchInput.value);
 }, 120);
 
 els.chooseFileButton.addEventListener("click", openFileWithPicker);
@@ -494,70 +493,30 @@ els.hideAllColumnsButton.addEventListener("click", () => {
   renderColumnPopover();
   renderGrid();
 });
-els.filterSortAscButton.addEventListener("click", () => {
-  const columnIndex = state.columnFilterMenu.columnIndex;
-  if (columnIndex < 0) return;
-  if (!canRunLargeExpensiveOperation()) {
-    showToast("超大文本文件暂不执行整列排序", { tone: "error" });
-    return;
-  }
-  state.sort = { column: columnIndex, direction: "asc" };
-  recomputeView();
-  closeColumnFilterMenu();
-});
-els.filterSortDescButton.addEventListener("click", () => {
-  const columnIndex = state.columnFilterMenu.columnIndex;
-  if (columnIndex < 0) return;
-  if (!canRunLargeExpensiveOperation()) {
-    showToast("超大文本文件暂不执行整列排序", { tone: "error" });
-    return;
-  }
-  state.sort = { column: columnIndex, direction: "desc" };
-  recomputeView();
-  closeColumnFilterMenu();
-});
+els.filterSortAscButton.addEventListener("click", () => columnFilterMenu.sort("asc"));
+els.filterSortDescButton.addEventListener("click", () => columnFilterMenu.sort("desc"));
 els.columnFilterSearchInput.addEventListener("input", debouncedColumnFilterSearch);
-els.columnConditionOperatorSelect.addEventListener("change", () => {
-  const type = els.columnConditionOperatorSelect.value;
-  els.columnConditionValueInput.disabled = !columnFilterConditionNeedsValue(type);
-  els.columnConditionValueLabelText.textContent = getColumnFilterConditionValueLabel(type);
-  els.columnConditionValueInput.placeholder = getColumnFilterConditionValuePlaceholder(type);
-  els.columnConditionHint.textContent = getColumnFilterConditionHint(type);
-  if (type === "list-token-count-gte" || type === "distinct-list-token-count-gte") {
-    els.columnConditionValueInput.value = els.columnConditionValueInput.value || "2";
-  }
-  if (type.startsWith("number-")) {
-    els.columnConditionValueInput.value = els.columnConditionValueInput.value || "0";
-  }
-  if (type === "" || type === "non-empty" || type === "duplicate" || els.columnConditionValueInput.value.trim()) {
-    updateColumnConditionFilter(state.columnFilterMenu.columnIndex);
-  }
-});
+els.columnConditionOperatorSelect.addEventListener("change", columnFilterMenu.changeConditionOperator);
 els.columnConditionValueInput.addEventListener("paste", normalizePastedConditionList);
-els.columnConditionValueInput.addEventListener("input", () => {
-  const type = els.columnConditionOperatorSelect.value;
-  updateColumnConditionFilter(state.columnFilterMenu.columnIndex, {
-    keepDraftControls: columnFilterConditionNeedsValue(type) && !els.columnConditionValueInput.value.trim(),
-  });
-});
-els.clearColumnFilterButton.addEventListener("click", clearCurrentColumnFilter);
-els.closeColumnFilterButton.addEventListener("click", closeColumnFilterMenu);
-els.columnFilterBackdrop.addEventListener("click", closeColumnFilterMenu);
-els.selectAllFilterValuesButton.addEventListener("click", () => updateFilterValuesForVisible(true));
-els.selectNoFilterValuesButton.addEventListener("click", () => updateFilterValuesForVisible(false));
-els.hideFilteredRowsButton.addEventListener("click", hideRowsByCurrentColumnFilter);
+els.columnConditionValueInput.addEventListener("input", columnFilterMenu.changeConditionValue);
+els.clearColumnFilterButton.addEventListener("click", columnFilterMenu.clear);
+els.closeColumnFilterButton.addEventListener("click", columnFilterMenu.close);
+els.columnFilterBackdrop.addEventListener("click", columnFilterMenu.close);
+els.selectAllFilterValuesButton.addEventListener("click", () => columnFilterMenu.setVisibleValues(true));
+els.selectNoFilterValuesButton.addEventListener("click", () => columnFilterMenu.setVisibleValues(false));
+els.hideFilteredRowsButton.addEventListener("click", columnFilterMenu.hideFilteredRows);
 els.showHiddenRowsButton.addEventListener("click", showHiddenRows);
-els.renameColumnButton.addEventListener("click", () => renameColumn(state.columnFilterMenu.columnIndex, els.renameColumnInput.value));
+els.renameColumnButton.addEventListener("click", () => renameColumn(columnFilterMenu.columnIndex, els.renameColumnInput.value));
 els.renameColumnInput.addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
   els.renameColumnButton.click();
 });
-els.restoreColumnNameButton.addEventListener("click", () => restoreColumnName(state.columnFilterMenu.columnIndex));
-els.deleteCustomColumnButton.addEventListener("click", () => deleteCustomColumn(state.columnFilterMenu.columnIndex).catch((error) => {
+els.restoreColumnNameButton.addEventListener("click", () => restoreColumnName(columnFilterMenu.columnIndex));
+els.deleteCustomColumnButton.addEventListener("click", () => deleteCustomColumn(columnFilterMenu.columnIndex).catch((error) => {
   els.leftStatus.textContent = `删除列失败：${error.message}`;
 }));
-els.viewColumnProfileButton.addEventListener("click", () => openColumnProfile(state.columnFilterMenu.columnIndex));
+els.viewColumnProfileButton.addEventListener("click", () => openColumnProfile(columnFilterMenu.columnIndex));
 els.contextMenu.addEventListener("click", (event) => {
   const action = event.target.dataset.action;
   if (!action) return;
@@ -595,7 +554,7 @@ document.addEventListener("click", (event) => {
     !eventPathHasSelector(event, ".header-filter-button") &&
     !interactionOriginMatches(".header-filter-button")
   ) {
-    closeColumnFilterMenu();
+    columnFilterMenu.close();
   }
   if (isOutsideInteraction(event, els.exportPopover, els.exportMenuButton)) {
     closeExportPopover();
@@ -638,7 +597,7 @@ document.addEventListener("keydown", (event) => {
     closeClipboardImportPopover();
     closeAddColumnPopover();
     closeConcatenateColumnPopover();
-    closeColumnFilterMenu();
+    columnFilterMenu.close();
   }
 });
 els.toggleDetailButton.addEventListener("click", () => toggleDetailPanel());

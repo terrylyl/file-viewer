@@ -95,7 +95,7 @@ function setDataset(result) {
   state.dragColumn = null;
   state.hiddenRows = new Set();
   state.rowWindow = { mode: "all" };
-  state.columnFilterMenu = { columnIndex: -1, query: "" };
+  columnFilterMenu.close();
   state.detailMode = "cell";
   state.profileColumnIndex = -1;
   state.sort = { column: -1, direction: "none" };

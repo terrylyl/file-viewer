@@ -222,7 +222,7 @@ function initializeLargeDataWorker(worker, result) {
       failIndexedQueryRequest("query", message.token, message.message);
       return;
     }
-    if (applyColumnValueReply(message) || applyColumnProfileReply(message)) return;
+    if (applyColumnScanReply(message)) return;
     const pending = data.pendingRequests.get(message.token);
     if (!pending) return;
     data.pendingRequests.delete(message.token);

@@ -168,7 +168,7 @@ function refreshAfterCellValueBatchChange(changes) {
   renderDetail();
   renderModal();
   syncEditSummary();
-  if (touchedColumns.has(state.columnFilterMenu.columnIndex)) renderColumnFilterValues();
+  if (touchedColumns.has(columnFilterMenu.columnIndex)) columnFilterMenu.refresh();
 }
 
 function refreshAfterCellValueChange(rowIndex, columnIndex) {
@@ -178,7 +178,7 @@ function refreshAfterCellValueChange(rowIndex, columnIndex) {
   renderDetail();
   renderModal();
   syncEditSummary();
-  if (state.columnFilterMenu.columnIndex === columnIndex) renderColumnFilterValues();
+  if (columnFilterMenu.columnIndex === columnIndex) columnFilterMenu.refresh();
 }
 
 function saveCellEdit() {

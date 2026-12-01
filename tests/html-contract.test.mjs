@@ -87,13 +87,10 @@ test("index.html contains the required application regions", () => {
 
 test("application script exposes Excel-like header filtering behavior", () => {
   assert.match(html, /columnFilters/, "missing column filter state");
-  assert.match(html, /openColumnFilterMenu/, "missing header filter menu opener");
   assert.match(html, /rowPassesColumnFilters/, "missing row filter predicate");
-  assert.match(html, /renderColumnFilterValues/, "missing filter value renderer");
   assert.match(html, /clearAllFilters/, "missing global clear filters action");
   assert.match(html, /renderColumnOverview/, "missing column overview renderer");
   assert.match(html, /hiddenRows/, "missing hidden row state");
-  assert.match(html, /hideRowsByCurrentColumnFilter/, "missing header action to hide rows");
   assert.match(html, /dragColumn/, "missing draggable column reorder behavior");
   assert.match(html, /renderFilteredRowStats/, "missing filtered row stats renderer");
   assert.match(html, /saveTextFile/, "missing enhanced export save helper");
@@ -619,8 +616,6 @@ test("advanced column filter controls fit inside the popover", () => {
   assert.match(html, /function getColumnFilterConditionValueLabel\(/, "condition value label should adapt to the selected operator");
   assert.match(html, /if \(type === "regex"\) return "正则表达式"/, "regex condition should clearly label its input");
   assert.match(html, /if \(type === "regex"\) return "例如 \^AB-\\\\d\+\$"/, "regex condition should show an example placeholder");
-  assert.match(html, /function positionColumnFilterPopover\(/, "filter popover should be positioned from its rendered size");
-  assert.match(html, /positionColumnFilterPopover\(rect\)/, "filter popover should be repositioned after rendering values");
   assert.match(html, /\.filter-popover\s*{[\s\S]*?width:\s*min\(390px,\s*calc\(100vw - 20px\)\)/, "filter popover should clamp to the viewport");
   assert.match(html, /\.filter-popover\s*{[\s\S]*?height:\s*min\(720px,\s*calc\(100vh - 16px\)\)/, "filter popover should reserve enough height for value scanning");
   assert.match(html, /\.filter-popover\s*{[\s\S]*?max-height:\s*calc\(100vh - 16px\)/, "filter popover should still fit inside the viewport");
@@ -631,14 +626,8 @@ test("advanced column filter controls fit inside the popover", () => {
   assert.match(html, /\.filter-condition-hint\s*{[\s\S]*?overflow-wrap:\s*anywhere/, "condition hint should wrap long examples");
   assert.match(html, /\.filter-values\s*{[\s\S]*?flex:\s*1 1 auto[\s\S]*?overflow:\s*auto/, "filter value list should scroll inside the popover");
   assert.match(html, /\.filter-values label\s*{[\s\S]*?grid-template-columns:\s*22px\s*minmax\(0,\s*1fr\)\s*auto/, "filter value rows should keep checkboxes inside the list");
-  assert.match(html, /function getConditionMatchedValues\(/, "value list should be filterable by advanced conditions");
-  assert.match(html, /const conditionMatchedValues = getConditionMatchedValues\(columnIndex,\s*allValues\)/, "condition-matched value totals should be precomputed");
-  assert.match(html, /const visibleValues = getConditionMatchedValues\(columnIndex,\s*getMenuFilteredValues\(allValues\)\)/, "condition misses should be hidden from the value list");
-  assert.match(html, /updateColumnFilterValues\(columnIndex,\s*getConditionMatchedValues\(columnIndex,\s*getMenuFilteredValues\(allValues\)\)/, "bulk value actions should target only displayed values");
   assert.match(html, /if \(String\(rawValue \?\? ""\)\.trim\(\) === ""\) return null/, "empty list-count thresholds should not restore the default");
   assert.match(html, /count >= 0 \? \{ type,\s*value:\s*String\(Math\.floor\(count\)\) \} : null/, "zero list-count thresholds should stay valid");
-  assert.match(html, /renderColumnFilterValues\(\{ syncControls: !options\.keepDraftControls \}\)/, "empty parameter edits should preserve draft controls");
-  assert.match(html, /keepDraftControls: columnFilterConditionNeedsValue\(type\) && !els\.columnConditionValueInput\.value\.trim\(\)/, "clearing condition parameters should not refill the input");
 });
 
 test("scrolling refreshes rows without rebuilding the header", () => {

@@ -25,6 +25,7 @@ function createLargeDataApp() {
     terminate() { this.terminated = true; },
   };
   const context = {
+    columnFilterMenu: { columnIndex: -1, refresh: stub("refreshColumnFilterMenu"), onValuesReply: stub("columnValuesReply") },
     LARGE_CELL_CACHE_MAX_BYTES: 1024 * 1024,
     LARGE_PREVIEW_CACHE_MAX_BYTES: 1024 * 1024,
     LARGE_EXPENSIVE_OPERATION_MAX_BYTES: Infinity,
@@ -62,7 +63,6 @@ function createLargeDataApp() {
       pendingRecoveryDraft: null,
       recoveryDraftSaveTimer: 0,
       hasBeforeUnloadGuard: false,
-      columnFilterMenu: { columnIndex: -1 },
       columnValueCache: new Map(),
       columnValuePending: new Set(),
       columnValueTokens: new Map(),
@@ -85,7 +85,7 @@ function createLargeDataApp() {
   for (const name of [
     "invalidateColumnValueCache", "invalidateColumnProfileCache", "refreshIssuesAfterCellEdits",
     "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "renderColumnProfileError", "setProgress",
-    "syncEditSummary", "renderColumnFilterValues", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
+    "syncEditSummary", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
     "resetXlsxConversionOffer",
   ]) context[name] = stub(name);
   context.getVisibleRowPosition = (rowIndex) => context.state.viewIndices.indexOf(rowIndex);
@@ -184,7 +184,6 @@ test("starting another load terminates the indexed session and settles its outst
 
 test("a stopped indexed worker releases column scans and immediately fails new requests", async () => {
   const { context, state, posted, worker, calls } = createLargeDataApp();
-  state.columnFilterMenu.columnIndex = 1;
   state.detailMode = "profile";
   state.profileColumnIndex = 1;
   context.requestColumnUniqueValues(1);
@@ -195,7 +194,7 @@ test("a stopped indexed worker releases column scans and immediately fails new r
   await pendingRead;
   assert.equal(context.isColumnValuePending(1), false);
   assert.equal(state.columnProfilePending.size, 0);
-  assert.match(context.els.columnFilterSummary.textContent, /worker stopped/);
+  assert.ok(calls.some(([action, column, error]) => action === "columnValuesReply" && column === 1 && error === "worker stopped"));
   assert.ok(calls.some(([action, error]) => action === "renderColumnProfileError" && error === "worker stopped"));
   const previousPosts = posted.length;
   await assert.rejects(context.requestLargeRows([0]), /worker stopped/);
@@ -452,7 +451,7 @@ test("a cancelled unique-value scan releases the column so it can be requested a
 
   context.requestColumnUniqueValues(0);
   context.requestColumnUniqueValues(1);
-  assert.equal(context.applyColumnValueReply({ type: "unique-values-cancelled", token: 1, columnIndex: 0 }), true);
+  assert.equal(context.applyColumnScanReply({ type: "unique-values-cancelled", token: 1, columnIndex: 0 }), true);
   assert.equal(state.columnValuePending.has("0"), false);
 
   context.requestColumnUniqueValues(0);
@@ -462,8 +461,8 @@ test("a cancelled unique-value scan releases the column so it can be requested a
     ["unique-values", 3, 0],
   ]);
 
-  assert.equal(context.applyColumnValueReply({ type: "unique-values-complete", token: 3, columnIndex: 0, values: [{ value: "x", count: 2 }], truncated: true }), true);
+  assert.equal(context.applyColumnScanReply({ type: "unique-values-complete", token: 3, columnIndex: 0, values: [{ value: "x", count: 2 }], truncated: true }), true);
   assert.equal(state.columnValueCache.get("0")[0].count, 2);
   assert.equal(state.columnValueTruncated.has("0"), true);
-  assert.equal(context.applyColumnValueReply({ type: "query-complete" }), false);
+  assert.equal(context.applyColumnScanReply({ type: "query-complete" }), false);
 });

@@ -1,203 +1,3 @@
-function closeColumnFilterMenu() {
-  els.columnFilterPopover.classList.remove("open");
-  els.columnFilterBackdrop.classList.remove("open");
-  els.headerRow.querySelectorAll('.header-filter-button[aria-expanded="true"]')
-    .forEach((button) => button.setAttribute("aria-expanded", "false"));
-  state.columnFilterMenu = { columnIndex: -1, query: "" };
-}
-
-function positionColumnFilterPopover(anchorRect) {
-  if (!anchorRect) return;
-  const popoverWidth = els.columnFilterPopover.offsetWidth || 360;
-  const popoverHeight = els.columnFilterPopover.offsetHeight || 420;
-  const margin = 8;
-  const belowTop = anchorRect.bottom + 6;
-  const aboveTop = anchorRect.top - popoverHeight - 6;
-  const left = Math.max(margin, Math.min(anchorRect.left, window.innerWidth - popoverWidth - margin));
-  const top = belowTop + popoverHeight <= window.innerHeight - margin || aboveTop < margin
-    ? Math.max(margin, Math.min(belowTop, window.innerHeight - popoverHeight - margin))
-    : aboveTop;
-  els.columnFilterPopover.style.left = `${left}px`;
-  els.columnFilterPopover.style.top = `${top}px`;
-}
-
-function openColumnFilterMenu(anchor, columnIndex) {
-  state.columnFilterMenu = { columnIndex, query: "" };
-  els.columnFilterTitle.textContent = `${columnIndex + 1}. ${state.headers[columnIndex] || ""}`;
-  els.columnFilterSearchInput.value = "";
-  els.renameColumnInput.value = state.headers[columnIndex] || "";
-  els.restoreColumnNameButton.disabled = state.headers[columnIndex] === state.originalHeaders[columnIndex];
-  els.deleteCustomColumnButton.disabled = !isCustomColumn(columnIndex);
-  els.deleteCustomColumnButton.title = isCustomColumn(columnIndex) ? "删除此自定义列" : "原始导入列不能删除";
-  const rect = anchor.getBoundingClientRect();
-  els.columnFilterPopover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 370))}px`;
-  els.columnFilterPopover.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 420))}px`;
-  closeAddColumnPopover();
-  closeConcatenateColumnPopover();
-  els.columnsPopover.classList.remove("open");
-  els.columnsButton.setAttribute("aria-expanded", "false");
-  els.columnFilterPopover.classList.add("open");
-  els.columnFilterBackdrop.classList.add("open");
-  anchor.setAttribute("aria-expanded", "true");
-  renderColumnFilterValues();
-  positionColumnFilterPopover(rect);
-  setPopoverTransformOrigin(els.columnFilterPopover, rect);
-  els.columnFilterSearchInput.focus();
-}
-
-function getMenuFilteredValues(allValues = null) {
-  const columnIndex = state.columnFilterMenu.columnIndex;
-  if (columnIndex < 0) return [];
-  const query = state.columnFilterMenu.query;
-  const values = allValues || getColumnUniqueValues(columnIndex);
-  if (!query) return values;
-  const needle = normalizeForSearch(query, els.caseSensitiveInput.checked);
-  return values.filter((item) => normalizeForSearch(item.value, els.caseSensitiveInput.checked).includes(needle));
-}
-
-function getConditionMatchedValues(columnIndex, values) {
-  if (state.duplicateFilters.has(columnIndex)) {
-    return values.filter((item) => item.value.trim() !== "" && item.count > 1);
-  }
-  const condition = normalizeColumnFilterCondition(getColumnFilter(columnIndex)?.condition);
-  return condition ? values.filter((item) => evaluateColumnFilterCondition(item.value, condition)) : values;
-}
-
-function syncColumnFilterConditionControls(columnIndex) {
-  const filter = getColumnFilter(columnIndex);
-  const condition = normalizeColumnFilterCondition(filter?.condition);
-  const type = state.duplicateFilters.has(columnIndex) ? "duplicate" : condition?.type || "";
-  els.columnConditionOperatorSelect.value = type;
-  els.columnConditionValueInput.value = condition?.value || "";
-  els.columnConditionValueInput.disabled = !columnFilterConditionNeedsValue(type);
-  els.columnConditionValueLabelText.textContent = getColumnFilterConditionValueLabel(type);
-  els.columnConditionValueInput.placeholder = getColumnFilterConditionValuePlaceholder(type);
-  els.columnConditionHint.textContent = getColumnFilterConditionHint(type);
-}
-
-function updateColumnConditionFilter(columnIndex, options = {}) {
-  if (columnIndex < 0) return;
-  const type = els.columnConditionOperatorSelect.value;
-  const value = columnFilterConditionNeedsValue(type) ? els.columnConditionValueInput.value : "";
-  if (type === "duplicate" && !canRunLargeExpensiveOperation()) {
-    showToast("超大文本文件暂不执行重复值统计，请改用文本或正则条件", { tone: "error" });
-    return;
-  }
-  const allValues = getColumnUniqueValues(columnIndex);
-  const next = cloneColumnFilter(getColumnFilter(columnIndex)) || { mode: "all", values: new Set() };
-  if (type === "duplicate") {
-    state.duplicateFilters.add(columnIndex);
-    next.condition = null;
-  } else {
-    state.duplicateFilters.delete(columnIndex);
-    next.condition = normalizeColumnFilterCondition({ type, value });
-  }
-  normalizeColumnFilter(columnIndex, next, allValues);
-  recomputeView();
-  renderColumnFilterValues({ syncControls: !options.keepDraftControls });
-}
-
-function renderColumnFilterValues(options = {}) {
-  const syncControls = options.syncControls !== false;
-  const columnIndex = state.columnFilterMenu.columnIndex;
-  els.columnFilterValues.innerHTML = "";
-  if (columnIndex < 0) {
-    els.columnFilterSummary.textContent = "未选择列";
-    if (syncControls) {
-      els.columnConditionOperatorSelect.value = "";
-      els.columnConditionValueInput.value = "";
-      els.columnConditionValueInput.disabled = true;
-      els.columnConditionValueLabelText.textContent = getColumnFilterConditionValueLabel("");
-      els.columnConditionValueInput.placeholder = getColumnFilterConditionValuePlaceholder("");
-      els.columnConditionHint.textContent = getColumnFilterConditionHint("");
-    }
-    return;
-  }
-  if (syncControls) syncColumnFilterConditionControls(columnIndex);
-
-  const allValues = getColumnUniqueValues(columnIndex);
-  const conditionMatchedValues = getConditionMatchedValues(columnIndex, allValues);
-  const visibleValues = getConditionMatchedValues(columnIndex, getMenuFilteredValues(allValues));
-  const shownValues = visibleValues.slice(0, 500);
-  if (isColumnValuePending(columnIndex) && !allValues.length) {
-    els.columnFilterSummary.textContent = "正在统计本列值...";
-    const loading = document.createElement("div");
-    loading.className = "filter-summary";
-    loading.style.padding = "10px";
-    loading.textContent = "正在统计本列值，完成后会自动刷新";
-    els.columnFilterValues.appendChild(loading);
-    return;
-  }
-  const filter = getColumnFilter(columnIndex);
-  const duplicateCondition = state.duplicateFilters.has(columnIndex);
-  const condition = duplicateCondition
-    ? { type: "duplicate" }
-    : normalizeColumnFilterCondition(filter?.condition);
-  const selectedCount = condition
-    ? conditionMatchedValues.filter((item) => isColumnFilterValueSelected(columnIndex, item.value)).length
-    : getColumnFilterSelectedCount(columnIndex, allValues);
-  const totalCount = condition ? conditionMatchedValues.length : allValues.length;
-  const conditionLabel = duplicateCondition ? "重复值" : getColumnFilterConditionLabel(condition);
-  const conditionText = conditionLabel ? `，条件：${conditionLabel}` : "";
-  const truncatedText = state.columnValueTruncated.has(String(columnIndex)) ? "，长文本或高基数值已省略" : "";
-  els.columnFilterSummary.textContent = `已选择 ${selectedCount} / ${totalCount} 个值，当前显示 ${shownValues.length} 个${conditionText}${truncatedText}`;
-
-  if (!shownValues.length) {
-    const empty = document.createElement("div");
-    empty.className = "filter-summary";
-    empty.style.padding = "10px";
-    empty.textContent = "没有匹配的值";
-    els.columnFilterValues.appendChild(empty);
-    return;
-  }
-
-  for (const item of shownValues) {
-    const label = document.createElement("label");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = isColumnFilterValueSelected(columnIndex, item.value);
-    checkbox.addEventListener("change", () => {
-      updateColumnFilterValue(columnIndex, item.value, checkbox.checked, allValues);
-      recomputeView();
-      renderColumnFilterValues();
-    });
-
-    const valueText = document.createElement("span");
-    valueText.className = "filter-value-text";
-    valueText.title = item.value;
-    valueText.textContent = item.value === "" ? "(空白)" : item.value;
-
-    const count = document.createElement("span");
-    count.className = "filter-value-count";
-    count.textContent = String(item.count);
-
-    label.append(checkbox, valueText, count);
-    els.columnFilterValues.appendChild(label);
-  }
-}
-
-function updateFilterValuesForVisible(checked) {
-  const columnIndex = state.columnFilterMenu.columnIndex;
-  if (columnIndex < 0) return;
-  const allValues = getColumnUniqueValues(columnIndex);
-  updateColumnFilterValues(columnIndex, getConditionMatchedValues(columnIndex, getMenuFilteredValues(allValues)), checked, allValues);
-  recomputeView();
-  renderColumnFilterValues();
-}
-
-function clearCurrentColumnFilter() {
-  const columnIndex = state.columnFilterMenu.columnIndex;
-  if (columnIndex < 0) return;
-  clearColumnFilter(columnIndex);
-  recomputeView();
-  renderColumnFilterValues();
-}
-
-function hideRowsByCurrentColumnFilter() {
-  excludeRows(state.viewIndices, "当前结果");
-  closeColumnFilterMenu();
-}
-
 function updateSearchColumns() {
   const selectedValue = els.searchColumnSelect.value;
   els.searchColumnSelect.innerHTML = '<option value="-1">全部列</option>';
@@ -478,7 +278,7 @@ function openAddColumnPopover(anchor) {
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeClipboardImportPopover();
   closeConcatenateColumnPopover();
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   closeContextMenu();
   els.addColumnPopover.classList.add("open");
   els.addColumnButton.setAttribute("aria-expanded", "true");
@@ -682,7 +482,7 @@ function openConcatenateColumnPopover(anchor) {
   els.columnsButton.setAttribute("aria-expanded", "false");
   closeClipboardImportPopover();
   closeAddColumnPopover();
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   closeContextMenu();
   els.concatenateColumnPopover.classList.add("open");
   els.concatenateColumnButton.setAttribute("aria-expanded", "true");
@@ -849,13 +649,9 @@ function renameColumn(columnIndex, name) {
     ...state.issues,
     duplicateColumns: detectDuplicateHeaderIssues(state.headers),
   };
-  if (state.columnFilterMenu.columnIndex === columnIndex) {
-    els.columnFilterTitle.textContent = `${columnIndex + 1}. ${nextName}`;
-    els.renameColumnInput.value = nextName;
-    els.restoreColumnNameButton.disabled = nextName === state.originalHeaders[columnIndex];
-  }
+  columnFilterMenu.refreshColumnName(columnIndex);
   refreshColumnDependentViews();
-  renderColumnFilterValues();
+  columnFilterMenu.refresh();
   els.leftStatus.textContent = `已重命名列：${nextName}`;
 }
 
@@ -906,7 +702,7 @@ async function deleteCustomColumn(columnIndex) {
   state.issues = isLargeDataMode()
     ? { ...state.issues, duplicateColumns: detectDuplicateHeaderIssues(state.headers) }
     : analyzeRows(state.headers, state.rows);
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   updateSearchColumns();
   renderColumnPopover();
   renderColumnOverview();

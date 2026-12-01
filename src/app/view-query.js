@@ -16,13 +16,16 @@ function canUseQueryWorker() {
   );
 }
 
+function applyColumnScanReply(message) {
+  return applyColumnValueReply(message, columnFilterMenu.onValuesReply) || applyColumnProfileReply(message);
+}
+
 function failIndexedQueryRequest(kind, token, message, columnIndex) {
   if (kind === "query") {
     if (token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message}`;
     return;
   }
-  const reply = { type: `${kind}-error`, token, columnIndex, message };
-  if (!applyColumnValueReply(reply)) applyColumnProfileReply(reply);
+  applyColumnScanReply({ type: `${kind}-error`, token, columnIndex, message });
 }
 
 function postQueryWorkerRequest(kind, token, payload) {
@@ -66,8 +69,7 @@ function seedQueryWorker() {
       applyQueryResult(computeViewSync());
       return;
     }
-    if (applyColumnValueReply(message)) return;
-    applyColumnProfileReply(message);
+    applyColumnScanReply(message);
   };
   worker.postMessage({
     kind: "set-data",

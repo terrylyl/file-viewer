@@ -33,6 +33,7 @@
 - 修改源码或模板后，将重新生成的 `index.html` 与源文件一并纳入提交。CI 在构建和测试后执行 `git diff --exit-code -- index.html`。
 - `scripts/build-single-html.mjs` 的 `scriptSources` 声明各运行目标的源码与顺序。`src/app/`、`src/shared/` 和 `src/workers/` 中的脚本片段禁止使用 `import` 或 `export`。新增片段时更新对应运行目标与相关行为测试。
 - 主线程的 `src/app/` 片段保持 `state.js` 最先、`main.js` 最后。事件绑定与启动逻辑放在 `main.js`。共享逻辑保持无副作用，避免依赖 DOM。
+- 列筛选菜单的活动列和搜索草稿由 `columnFilterMenu` 私有管理。外部调用方经其公开接口读取或操作菜单；筛选条件与缓存仍由应用状态管理。
 - 数据导入统一通过 `setDataset(result)` 写入状态，视图重算统一走 `recomputeView()`。修改数据、渲染或异步查询时，按架构文档核对缓存失效和过期响应保护。 [架构说明](docs/architecture.md)
 
 ## 代码风格与命名约定

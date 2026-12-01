@@ -329,7 +329,7 @@ function openExportPopover(anchor = els.exportMenuButton) {
   closeClipboardImportPopover();
   closeAddColumnPopover();
   closeConcatenateColumnPopover();
-  closeColumnFilterMenu();
+  columnFilterMenu.close();
   closeRowFilterPopover();
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
