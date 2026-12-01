@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-7tpVNtD2NgVY0cDowv5aNF/dcqy6DEn3dZuz1YVv3Hk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-PXaFy1qDbizJyYcnv8pF4alLuZBk/E1Pj3CvLodP2S4='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -15949,6 +15949,32 @@ self.onmessage = (event) => {
         els.selectionExcludeButton.disabled = rowCount < 1;
       }
 
+      function setDetailPanelCollapsed(collapsed) {
+        els.detailPanel.classList.toggle("collapsed", collapsed);
+        els.mainLayout.classList.toggle("detail-collapsed", collapsed);
+        els.restoreDetailButton.hidden = !collapsed;
+        els.detailResizeHandle.hidden = collapsed;
+        els.detailResizeHandle.tabIndex = collapsed ? -1 : 0;
+        els.toggleDetailButton.setAttribute("aria-expanded", String(!collapsed));
+        els.restoreDetailButton.setAttribute("aria-expanded", String(!collapsed));
+        if (!collapsed) renderDetail();
+      }
+
+      function toggleDetailPanel(options = {}) {
+        const collapsed = !els.detailPanel.classList.contains("collapsed");
+        const update = () => setDetailPanelCollapsed(collapsed);
+        const shouldTransition =
+          options.animate !== false &&
+          window.innerWidth > 980 &&
+          !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+          typeof document.startViewTransition === "function";
+        if (shouldTransition) {
+          document.startViewTransition(update);
+          return;
+        }
+        update();
+      }
+
       function renderDetail() {
         syncDetailMode();
         if (state.detailMode === "profile") {
@@ -18094,6 +18120,12 @@ self.onmessage = (event) => {
         });
       }
 
+      function setMobileToolsExpanded(expanded) {
+        els.toolbar.classList.toggle("mobile-expanded", expanded);
+        els.mobileToolsButton.setAttribute("aria-expanded", String(expanded));
+        els.mobileToolsButton.textContent = expanded ? "收起工具" : "工具";
+      }
+
       function syncAppDataState() {
         const hasData = Boolean(state.headers.length || state.rows.length);
         els.appRoot.classList.toggle("has-data", hasData);
@@ -19121,38 +19153,6 @@ self.onmessage = (event) => {
           els.leftStatus.textContent = `导出失败：${error.message}`;
           showToast(`导出失败：${error.message}`, { tone: "error" });
         }
-      }
-
-      function setDetailPanelCollapsed(collapsed) {
-        els.detailPanel.classList.toggle("collapsed", collapsed);
-        els.mainLayout.classList.toggle("detail-collapsed", collapsed);
-        els.restoreDetailButton.hidden = !collapsed;
-        els.detailResizeHandle.hidden = collapsed;
-        els.detailResizeHandle.tabIndex = collapsed ? -1 : 0;
-        els.toggleDetailButton.setAttribute("aria-expanded", String(!collapsed));
-        els.restoreDetailButton.setAttribute("aria-expanded", String(!collapsed));
-        if (!collapsed) renderDetail();
-      }
-
-      function toggleDetailPanel(options = {}) {
-        const collapsed = !els.detailPanel.classList.contains("collapsed");
-        const update = () => setDetailPanelCollapsed(collapsed);
-        const shouldTransition =
-          options.animate !== false &&
-          window.innerWidth > 980 &&
-          !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
-          typeof document.startViewTransition === "function";
-        if (shouldTransition) {
-          document.startViewTransition(update);
-          return;
-        }
-        update();
-      }
-
-      function setMobileToolsExpanded(expanded) {
-        els.toolbar.classList.toggle("mobile-expanded", expanded);
-        els.mobileToolsButton.setAttribute("aria-expanded", String(expanded));
-        els.mobileToolsButton.textContent = expanded ? "收起工具" : "工具";
       }
 
       function toggleMobileTools() {

@@ -105,7 +105,7 @@ git restore index.template.html src scripts/build-single-html.mjs docs/single-ht
 - 这个方案没有引入 bundler；构建脚本只是读取文件并做文本内联。
 - `scriptSources` 声明每个脚本目标的输入片段。模板中的每个已声明占位符必须恰好出现一次，构建会拒绝未知占位符。
 - 构建用严格块作用域检查每个自有脚本目标，阻止片段间的同名顶层声明被静默覆盖。浏览器仍执行原有的经典脚本，SheetJS 由锁定哈希及 Excel Worker 运行时测试验证。
-- CI 的独立架构检查用固定版本 TypeScript Compiler API 解析主线程及共享片段的直接符号引用。它禁止共享层依赖应用层，也禁止增加参与循环的文件边。解除循环后，在同一提交中从 `scripts/app-cycle-baseline.json` 删除对应边，避免已解除的循环日后恢复。
+- CI 的独立架构检查用固定版本 TypeScript Compiler API 解析主线程及共享片段的直接符号引用。它禁止共享层依赖应用层、其他片段反向依赖入口 `main.js`，也禁止增加参与循环的文件边。解除循环后，在同一提交中从 `scripts/app-cycle-baseline.json` 删除对应边，避免已解除的循环日后恢复。
 - 本地可运行 `node scripts/audit-app-dependencies.mjs <typescript.js>`。再传 `--graph` 可输出引用符号和完整边列表。解析器仅供架构检查使用，常规构建、测试和发布产物可以独立使用 Node.js。
 - Git 固定单页模板和产物的 LF 换行，并按原始字节检出 SheetJS 和 CSV 测试夹具。CI 同时在 Linux 和启用 `core.autocrlf` 的 Windows 上验证构建。
 - 修改 `index.html` 后再运行 `npm run build` 会被 `src/` 重新覆盖，所以后续维护应优先修改 `src/`。

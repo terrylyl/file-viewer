@@ -1,35 +1,3 @@
-function setDetailPanelCollapsed(collapsed) {
-  els.detailPanel.classList.toggle("collapsed", collapsed);
-  els.mainLayout.classList.toggle("detail-collapsed", collapsed);
-  els.restoreDetailButton.hidden = !collapsed;
-  els.detailResizeHandle.hidden = collapsed;
-  els.detailResizeHandle.tabIndex = collapsed ? -1 : 0;
-  els.toggleDetailButton.setAttribute("aria-expanded", String(!collapsed));
-  els.restoreDetailButton.setAttribute("aria-expanded", String(!collapsed));
-  if (!collapsed) renderDetail();
-}
-
-function toggleDetailPanel(options = {}) {
-  const collapsed = !els.detailPanel.classList.contains("collapsed");
-  const update = () => setDetailPanelCollapsed(collapsed);
-  const shouldTransition =
-    options.animate !== false &&
-    window.innerWidth > 980 &&
-    !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
-    typeof document.startViewTransition === "function";
-  if (shouldTransition) {
-    document.startViewTransition(update);
-    return;
-  }
-  update();
-}
-
-function setMobileToolsExpanded(expanded) {
-  els.toolbar.classList.toggle("mobile-expanded", expanded);
-  els.mobileToolsButton.setAttribute("aria-expanded", String(expanded));
-  els.mobileToolsButton.textContent = expanded ? "收起工具" : "工具";
-}
-
 function toggleMobileTools() {
   setMobileToolsExpanded(!els.toolbar.classList.contains("mobile-expanded"));
 }

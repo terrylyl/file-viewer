@@ -54,6 +54,12 @@ function activateWorkspaceReveal() {
   });
 }
 
+function setMobileToolsExpanded(expanded) {
+  els.toolbar.classList.toggle("mobile-expanded", expanded);
+  els.mobileToolsButton.setAttribute("aria-expanded", String(expanded));
+  els.mobileToolsButton.textContent = expanded ? "收起工具" : "工具";
+}
+
 function syncAppDataState() {
   const hasData = Boolean(state.headers.length || state.rows.length);
   els.appRoot.classList.toggle("has-data", hasData);

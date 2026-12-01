@@ -414,6 +414,32 @@ function renderSelectionToolbar() {
   els.selectionExcludeButton.disabled = rowCount < 1;
 }
 
+function setDetailPanelCollapsed(collapsed) {
+  els.detailPanel.classList.toggle("collapsed", collapsed);
+  els.mainLayout.classList.toggle("detail-collapsed", collapsed);
+  els.restoreDetailButton.hidden = !collapsed;
+  els.detailResizeHandle.hidden = collapsed;
+  els.detailResizeHandle.tabIndex = collapsed ? -1 : 0;
+  els.toggleDetailButton.setAttribute("aria-expanded", String(!collapsed));
+  els.restoreDetailButton.setAttribute("aria-expanded", String(!collapsed));
+  if (!collapsed) renderDetail();
+}
+
+function toggleDetailPanel(options = {}) {
+  const collapsed = !els.detailPanel.classList.contains("collapsed");
+  const update = () => setDetailPanelCollapsed(collapsed);
+  const shouldTransition =
+    options.animate !== false &&
+    window.innerWidth > 980 &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+    typeof document.startViewTransition === "function";
+  if (shouldTransition) {
+    document.startViewTransition(update);
+    return;
+  }
+  update();
+}
+
 function renderDetail() {
   syncDetailMode();
   if (state.detailMode === "profile") {
