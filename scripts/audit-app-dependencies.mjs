@@ -26,25 +26,40 @@ function resolveDependencies(sources) {
   };
   const program = ts.createProgram([...inScope.keys()], options, host);
   const checker = program.getTypeChecker();
+  const globalObject = checker.resolveName("globalThis", undefined, ts.SymbolFlags.Value, false);
   const graph = new Map([...sources.keys()].map((file) => [file, new Map()]));
   for (const source of program.getSourceFiles()) {
     const file = inScope.get(source.fileName);
     if (!file) continue;
+    const globalObjectType = checker.getTypeOfSymbolAtLocation(globalObject, source);
+    function resolveGlobalProperty(receiver, key) {
+      if (!ts.isIdentifier(receiver)) return undefined;
+      const symbol = checker.getSymbolAtLocation(receiver);
+      // 此解析器不加载 DOM 声明。未被源码遮蔽的 window 和 self 指向经典脚本全局对象。
+      if (symbol === globalObject || (!symbol && (receiver.text === "window" || receiver.text === "self"))) {
+        return checker.getPropertyOfType(globalObjectType, key);
+      }
+    }
+
     function visit(node) {
+      const parent = node.parent;
+      let symbol;
       if (ts.isIdentifier(node)) {
-        const parent = node.parent;
-        const isPropertyName = ts.isPropertyAccessExpression(parent) && parent.name === node;
-        if (!isPropertyName) {
-          const symbol = ts.isShorthandPropertyAssignment(parent)
-            ? checker.getShorthandAssignmentValueSymbol(parent)
-            : checker.getSymbolAtLocation(node);
-          const owner = symbol?.valueDeclaration && inScope.get(symbol.valueDeclaration.getSourceFile().fileName);
-          if (owner && owner !== file) {
-            const dependencies = graph.get(file);
-            if (!dependencies.has(owner)) dependencies.set(owner, new Set());
-            dependencies.get(owner).add(node.text);
-          }
+        if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+          symbol = resolveGlobalProperty(parent.expression, node.text);
+        } else if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) {
+          symbol = checker.getShorthandAssignmentValueSymbol(parent);
+        } else {
+          symbol = checker.getSymbolAtLocation(node);
         }
+      } else if (ts.isStringLiteralLike(node) && ts.isElementAccessExpression(parent) && parent.argumentExpression === node) {
+        symbol = resolveGlobalProperty(parent.expression, node.text);
+      }
+      const owner = symbol?.valueDeclaration && inScope.get(symbol.valueDeclaration.getSourceFile().fileName);
+      if (owner && owner !== file) {
+        const dependencies = graph.get(file);
+        if (!dependencies.has(owner)) dependencies.set(owner, new Set());
+        dependencies.get(owner).add(node.text);
       }
       ts.forEachChild(node, visit);
     }

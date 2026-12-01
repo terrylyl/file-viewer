@@ -34,7 +34,10 @@ jobs:
         with:
           node-version: 22
       - run: npm install --prefix "$RUNNER_TEMP/file-viewer-audit" --ignore-scripts --no-audit --no-fund typescript@5.9.3
-      - run: node scripts/audit-app-dependencies.mjs "$RUNNER_TEMP/file-viewer-audit/node_modules/typescript/lib/typescript.js"
+      - run: |
+          parser="$RUNNER_TEMP/file-viewer-audit/node_modules/typescript/lib/typescript.js"
+          node scripts/check-app-dependency-audit.mjs "$parser"
+          node scripts/audit-app-dependencies.mjs "$parser"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
