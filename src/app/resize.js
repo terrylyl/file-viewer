@@ -32,7 +32,7 @@ function startModalSplitResize(event) {
   if (event.button !== 0) return;
   event.preventDefault();
   event.stopPropagation();
-  if (window.matchMedia("(max-width: 980px)").matches) return;
+  if (window.matchMedia(LAYOUT_QUERIES.narrow).matches) return;
   event.currentTarget.setPointerCapture(event.pointerId);
   state.modalSplitResize = {
     startX: event.clientX,
@@ -44,7 +44,7 @@ function startModalSplitResize(event) {
 }
 
 function nudgeModalSplit(delta) {
-  if (!state.modalCell || window.matchMedia("(max-width: 980px)").matches) return;
+  if (!state.modalCell || window.matchMedia(LAYOUT_QUERIES.narrow).matches) return;
   const currentWidth = els.modalContent.getBoundingClientRect().width;
   setModalSourcePaneWidth(currentWidth + delta);
 }
@@ -134,7 +134,7 @@ function loadDetailPanelWidth() {
 }
 
 function startDetailResize(event) {
-  if (event.button !== 0 || window.matchMedia("(max-width: 980px)").matches) return;
+  if (event.button !== 0 || window.matchMedia(LAYOUT_QUERIES.narrow).matches) return;
   event.preventDefault();
   event.currentTarget.setPointerCapture(event.pointerId);
   state.detailResize = {

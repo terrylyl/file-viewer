@@ -99,7 +99,7 @@ function getCurrentRowHeight() {
 }
 
 function getCurrentHeaderHeight() {
-  return window.matchMedia("(max-width: 980px)").matches ? 44 : HEADER_HEIGHT;
+  return window.matchMedia(LAYOUT_QUERIES.narrow).matches ? 44 : HEADER_HEIGHT;
 }
 
 function getTotalWidth() {

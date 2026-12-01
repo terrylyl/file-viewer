@@ -97,18 +97,37 @@ function fillTemplate(template, blocks) {
 }
 
 const paths = new Set(Object.values(scriptSources).flat());
-const [template, css, sourceEntries] = await Promise.all([
+const [template, cssTemplate, layoutConfig, sourceEntries] = await Promise.all([
   readFile(templatePath, "utf8"),
   readSource("src/styles.css"),
+  readSource("src/layout-breakpoints.json"),
   Promise.all([...paths].map(async (path) => [path, await readSource(path)])),
 ]);
+const { narrowMaxWidth, compactMaxWidth } = JSON.parse(layoutConfig);
+if (!Number.isSafeInteger(narrowMaxWidth) || !Number.isSafeInteger(compactMaxWidth)
+  || compactMaxWidth <= 0 || narrowMaxWidth <= compactMaxWidth) {
+  throw new Error("Invalid layout breakpoint widths in src/layout-breakpoints.json.");
+}
+const layoutQueries = {
+  desktop: `(min-width: ${narrowMaxWidth + 1}px)`,
+  narrow: `(max-width: ${narrowMaxWidth}px)`,
+  compact: `(max-width: ${compactMaxWidth}px)`,
+  aboveCompact: `(min-width: ${compactMaxWidth + 1}px)`,
+};
+const css = cssTemplate.replace(/\/\*__LAYOUT_(\w+)__\*\//g, (_placeholder, name) => {
+  if (!Object.hasOwn(layoutQueries, name)) throw new Error(`Unknown layout query: ${name}`);
+  return layoutQueries[name];
+});
+const appLayout = `const LAYOUT_QUERIES = Object.freeze(${JSON.stringify(layoutQueries)});\n`
+  + `const NARROW_LAYOUT_MAX_WIDTH = ${narrowMaxWidth};\n\n`;
 const sourceByPath = new Map(sourceEntries);
 const scripts = Object.fromEntries(Object.entries(scriptSources).map(([key, inputs]) => {
+  const prefix = key === "APP_JS" ? appLayout : "";
   const ownedSource = inputs.filter((path) => path !== sheetJsPath)
     .map((path) => sourceByPath.get(path)).join("\n\n");
   // 块级严格模式禁止同名函数声明，运行产物继续使用原有经典脚本作用域。
-  new Script(`"use strict";\n{\n${ownedSource}\n}`, { filename: key });
-  return [key, inputs.map((path) => sourceByPath.get(path)).filter(Boolean).join("\n\n")];
+  new Script(`"use strict";\n{\n${prefix}${ownedSource}\n}`, { filename: key });
+  return [key, prefix + inputs.map((path) => sourceByPath.get(path)).filter(Boolean).join("\n\n")];
 }));
 scripts.APP_JS = indentBlock(scripts.APP_JS);
 const inlineAppHash = createHash("sha256").update(`\n${scripts.APP_JS}\n    `).digest("base64");

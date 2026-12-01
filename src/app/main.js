@@ -569,7 +569,7 @@ document.addEventListener("keydown", (event) => {
 els.toggleDetailButton.addEventListener("click", () => toggleDetailPanel());
 els.restoreDetailButton.addEventListener("click", () => toggleDetailPanel());
 
-const narrowViewportQuery = window.matchMedia("(max-width: 980px)");
+const narrowViewportQuery = window.matchMedia(LAYOUT_QUERIES.narrow);
 loadDetailPanelWidth();
 if (!els.detailPanel.classList.contains("collapsed")) toggleDetailPanel({ animate: false });
 narrowViewportQuery.addEventListener?.("change", (event) => {

@@ -31,6 +31,25 @@ test("build inserts fragment text literally, including JavaScript replacement pa
   assert.ok(read("index.html").includes(source));
 });
 
+test("changing layout breakpoints updates the generated stylesheet and app queries together", (t) => {
+  const { read, write, build } = createBuildFixture(t);
+  write("src/layout-breakpoints.json", JSON.stringify({ narrowMaxWidth: 1000, compactMaxWidth: 600 }));
+  const result = build();
+  assert.equal(result.status, 0, result.stderr);
+
+  const html = read("index.html");
+  const queries = JSON.parse(html.match(/const LAYOUT_QUERIES = Object\.freeze\(([^\n]+)\);/)?.[1]);
+  assert.deepEqual(queries, {
+    desktop: "(min-width: 1001px)",
+    narrow: "(max-width: 1000px)",
+    compact: "(max-width: 600px)",
+    aboveCompact: "(min-width: 601px)",
+  });
+  for (const query of Object.values(queries)) assert.ok(html.includes(`@media ${query}`));
+  assert.match(html, /const NARROW_LAYOUT_MAX_WIDTH = 1000;/);
+  assert.doesNotMatch(html, /\((?:min|max)-width: (?:520|521|980|981)px\)|\/\*__LAYOUT_/);
+});
+
 test("build rejects missing, duplicate and unknown template slots", (t) => {
   const { read, write, build } = createBuildFixture(t);
   const template = read("index.template.html");

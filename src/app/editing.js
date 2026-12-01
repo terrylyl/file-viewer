@@ -430,7 +430,7 @@ function toggleDetailPanel(options = {}) {
   const update = () => setDetailPanelCollapsed(collapsed);
   const shouldTransition =
     options.animate !== false &&
-    window.innerWidth > 980 &&
+    window.innerWidth > NARROW_LAYOUT_MAX_WIDTH &&
     !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
     typeof document.startViewTransition === "function";
   if (shouldTransition) {

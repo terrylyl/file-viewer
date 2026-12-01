@@ -84,7 +84,7 @@ function setDataset(result) {
     !state.headers.length &&
     !state.rows.length &&
     Boolean(result.largeWorker ? result.rowCount : result.rows?.length) &&
-    window.matchMedia("(min-width: 981px)").matches;
+    window.matchMedia(LAYOUT_QUERIES.desktop).matches;
   if (shouldRevealWorkspace) beginWorkspaceReveal();
   else finishWorkspaceReveal();
   state.headers = result.headers || [];
@@ -133,7 +133,7 @@ function setDataset(result) {
   renderColumnOverview();
   updateFileStats();
   syncAppDataState();
-  if (window.matchMedia("(min-width: 981px)").matches && els.detailPanel.classList.contains("collapsed")) {
+  if (window.matchMedia(LAYOUT_QUERIES.desktop).matches && els.detailPanel.classList.contains("collapsed")) {
     toggleDetailPanel({ animate: false });
   }
   startDatasetView();

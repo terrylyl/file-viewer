@@ -39,7 +39,7 @@ function placeAnchoredPopover(popover, anchorRect, { alignEnd = false, allowAbov
 }
 
 function setPopoverTransformOrigin(popover, anchorRect) {
-  if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
+  if (!popover || !anchorRect || window.matchMedia(LAYOUT_QUERIES.compact).matches) return;
   const rect = popover.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const x = Math.max(16, Math.min(rect.width - 16, anchorRect.left + anchorRect.width / 2 - rect.left));

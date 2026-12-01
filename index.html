@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-8mWtQKC0FsuGRImo6DYbNjaEwh5AjgvCZY15MIpR2wM='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-sVmVGtNoZaOYb3yHVDb+UnF0KntpFY6qhh/BWvhRIO8='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -10082,6 +10082,9 @@ self.onmessage = (event) => {
     </script>
 
     <script>
+      const LAYOUT_QUERIES = Object.freeze({"desktop":"(min-width: 981px)","narrow":"(max-width: 980px)","compact":"(max-width: 520px)","aboveCompact":"(min-width: 521px)"});
+      const NARROW_LAYOUT_MAX_WIDTH = 980;
+
       const COLUMN_PROFILE_EXACT_VALUE_LIMIT = 50000;
       const COLUMN_PROFILE_TOP_VALUE_LIMIT = 10;
       const COLUMN_PROFILE_LONG_TEXT_THRESHOLD = 10000;
@@ -13269,7 +13272,7 @@ self.onmessage = (event) => {
       }
 
       function setPopoverTransformOrigin(popover, anchorRect) {
-        if (!popover || !anchorRect || window.matchMedia("(max-width: 520px)").matches) return;
+        if (!popover || !anchorRect || window.matchMedia(LAYOUT_QUERIES.compact).matches) return;
         const rect = popover.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const x = Math.max(16, Math.min(rect.width - 16, anchorRect.left + anchorRect.width / 2 - rect.left));
@@ -14528,7 +14531,7 @@ self.onmessage = (event) => {
       }
 
       function getCurrentHeaderHeight() {
-        return window.matchMedia("(max-width: 980px)").matches ? 44 : HEADER_HEIGHT;
+        return window.matchMedia(LAYOUT_QUERIES.narrow).matches ? 44 : HEADER_HEIGHT;
       }
 
       function getTotalWidth() {
@@ -15321,7 +15324,7 @@ self.onmessage = (event) => {
         if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
-        if (window.matchMedia("(max-width: 980px)").matches) return;
+        if (window.matchMedia(LAYOUT_QUERIES.narrow).matches) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         state.modalSplitResize = {
           startX: event.clientX,
@@ -15333,7 +15336,7 @@ self.onmessage = (event) => {
       }
 
       function nudgeModalSplit(delta) {
-        if (!state.modalCell || window.matchMedia("(max-width: 980px)").matches) return;
+        if (!state.modalCell || window.matchMedia(LAYOUT_QUERIES.narrow).matches) return;
         const currentWidth = els.modalContent.getBoundingClientRect().width;
         setModalSourcePaneWidth(currentWidth + delta);
       }
@@ -15423,7 +15426,7 @@ self.onmessage = (event) => {
       }
 
       function startDetailResize(event) {
-        if (event.button !== 0 || window.matchMedia("(max-width: 980px)").matches) return;
+        if (event.button !== 0 || window.matchMedia(LAYOUT_QUERIES.narrow).matches) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         state.detailResize = {
@@ -15944,7 +15947,7 @@ self.onmessage = (event) => {
         const update = () => setDetailPanelCollapsed(collapsed);
         const shouldTransition =
           options.animate !== false &&
-          window.innerWidth > 980 &&
+          window.innerWidth > NARROW_LAYOUT_MAX_WIDTH &&
           !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
           typeof document.startViewTransition === "function";
         if (shouldTransition) {
@@ -17640,7 +17643,7 @@ self.onmessage = (event) => {
       }
 
       function animateConcatenateRowLayout(previousRects = new Map(), enteringMotionId = "") {
-        if (!window.matchMedia("(min-width: 981px)").matches) return;
+        if (!window.matchMedia(LAYOUT_QUERIES.desktop).matches) return;
         const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         for (const row of els.concatenateRows.querySelectorAll(".concatenate-row")) {
           const motionId = row.dataset.motionId;
@@ -17678,7 +17681,7 @@ self.onmessage = (event) => {
           setConcatenateValidation();
           renderConcatenateRows({ previousRects });
         };
-        if (!row || !window.matchMedia("(min-width: 981px)").matches) {
+        if (!row || !window.matchMedia(LAYOUT_QUERIES.desktop).matches) {
           finish();
           return;
         }
@@ -18129,7 +18132,7 @@ self.onmessage = (event) => {
           !state.headers.length &&
           !state.rows.length &&
           Boolean(result.largeWorker ? result.rowCount : result.rows?.length) &&
-          window.matchMedia("(min-width: 981px)").matches;
+          window.matchMedia(LAYOUT_QUERIES.desktop).matches;
         if (shouldRevealWorkspace) beginWorkspaceReveal();
         else finishWorkspaceReveal();
         state.headers = result.headers || [];
@@ -18178,7 +18181,7 @@ self.onmessage = (event) => {
         renderColumnOverview();
         updateFileStats();
         syncAppDataState();
-        if (window.matchMedia("(min-width: 981px)").matches && els.detailPanel.classList.contains("collapsed")) {
+        if (window.matchMedia(LAYOUT_QUERIES.desktop).matches && els.detailPanel.classList.contains("collapsed")) {
           toggleDetailPanel({ animate: false });
         }
         startDatasetView();
@@ -19718,7 +19721,7 @@ self.onmessage = (event) => {
       els.toggleDetailButton.addEventListener("click", () => toggleDetailPanel());
       els.restoreDetailButton.addEventListener("click", () => toggleDetailPanel());
 
-      const narrowViewportQuery = window.matchMedia("(max-width: 980px)");
+      const narrowViewportQuery = window.matchMedia(LAYOUT_QUERIES.narrow);
       loadDetailPanelWidth();
       if (!els.detailPanel.classList.contains("collapsed")) toggleDetailPanel({ animate: false });
       narrowViewportQuery.addEventListener?.("change", (event) => {

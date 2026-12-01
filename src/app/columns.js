@@ -307,7 +307,7 @@ function captureConcatenateRowRects() {
 }
 
 function animateConcatenateRowLayout(previousRects = new Map(), enteringMotionId = "") {
-  if (!window.matchMedia("(min-width: 981px)").matches) return;
+  if (!window.matchMedia(LAYOUT_QUERIES.desktop).matches) return;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const row of els.concatenateRows.querySelectorAll(".concatenate-row")) {
     const motionId = row.dataset.motionId;
@@ -345,7 +345,7 @@ function removeConcatenateRow(index) {
     setConcatenateValidation();
     renderConcatenateRows({ previousRects });
   };
-  if (!row || !window.matchMedia("(min-width: 981px)").matches) {
+  if (!row || !window.matchMedia(LAYOUT_QUERIES.desktop).matches) {
     finish();
     return;
   }

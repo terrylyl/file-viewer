@@ -8,6 +8,7 @@
 
 ```text
 src/styles.css
+src/layout-breakpoints.json
 src/shared/column-profile.js
 src/shared/cell-preview.js
 src/shared/custom-columns.js
@@ -60,6 +61,8 @@ index.html
 ```
 
 其中 `src/shared/*.js` 会按需前置到主线程脚本和 Worker 脚本中；这些文件应保持为无 DOM、无模块语法、无副作用的纯函数集合。
+
+响应式断点由 `src/layout-breakpoints.json` 定义。构建将样式中的 `LAYOUT` 标记和主线程的 `LAYOUT_QUERIES` 解析为同一组媒体查询。
 
 最终分发仍然只需要发送构建后的 `index.html`。
 

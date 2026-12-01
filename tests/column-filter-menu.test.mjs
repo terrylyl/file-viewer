@@ -52,6 +52,7 @@ function createMenu() {
     state,
     els,
     COLUMN_UNIQUE_WORKER_THRESHOLD: 10000,
+    LAYOUT_QUERIES: { compact: "(max-width: 520px)" },
     window: { innerWidth: 1000, innerHeight: 800, matchMedia: () => ({ matches: true }) },
     document: { createElement: node },
     isCustomColumn: () => false,

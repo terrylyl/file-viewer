@@ -14,6 +14,7 @@ function createWorkspace() {
       createElement: () => ({}),
     },
     window: { matchMedia: () => ({ matches: false }) },
+    LAYOUT_QUERIES: { desktop: "(min-width: 981px)" },
     columnFilterMenu: { close() {}, onValuesReply(...args) { replies.push(args); } },
     canRunLargeExpensiveOperation: () => true,
     getDatasetRecoveryKey: (file) => file?.name || "",
