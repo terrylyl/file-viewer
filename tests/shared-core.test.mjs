@@ -25,6 +25,17 @@ test("dataset issues own independent lists and bound row samples", () => {
   assert.equal(core.isSparseRow(1, 1), false);
 });
 
+test("in-memory queries skip hidden rows before calling the row reader", () => {
+  const { runViewQuery } = loadSharedCore("../src/shared/filters.js");
+  const reads = [];
+  const result = runViewQuery({ hiddenRows: [0, 2] }, 3, (index) => {
+    reads.push(index);
+    return ["value"];
+  });
+  assert.deepEqual(reads, [1]);
+  assert.deepEqual([...result.viewIndices], [1]);
+});
+
 test("shared CSV export escapes spreadsheet formulas and CSV syntax", () => {
   const core = loadSharedCore("../src/shared/csv-utils.js");
 

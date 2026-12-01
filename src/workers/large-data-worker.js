@@ -2174,7 +2174,7 @@ async function getDuplicateValues(columnIndex, token = null) {
 }
 
 async function runQuery(request, token) {
-  const query = createViewQuery(request, fingerprintValue);
+  const query = createViewQuery(request, { duplicateKey: fingerprintValue });
   for (const columnIndex of query.duplicateColumns) {
     const values = await getDuplicateValues(Number(columnIndex), token);
     if (!values) return null;

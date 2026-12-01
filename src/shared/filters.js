@@ -208,7 +208,7 @@ function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
   return duplicates;
 }
 
-function createViewQuery(request, duplicateKey = (value) => String(value ?? "")) {
+function createViewQuery(request, { getRow, duplicateKey = (value) => String(value ?? "") } = {}) {
   const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
   const hiddenRows = new Set(request.hiddenRows || []);
   const filters = (request.filters || []).map((filter) => ({
@@ -224,6 +224,10 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
 
   function addRow(index, row) {
     if (hiddenRows.has(index)) return false;
+    if (getRow) {
+      row = getRow(index);
+      if (!row) return false;
+    }
     if (needsRows) {
       if (!rowPassesColumnFilters(row, filters)) return false;
       for (const [columnIndex, values] of duplicateValues) {
@@ -237,7 +241,7 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
     return true;
   }
 
-  function finish(getSortValue) {
+  function finish(getSortValue = (index) => getRow(index)?.[sortColumn]) {
     if (sortColumn >= 0) {
       const direction = request.sort.direction === "asc" ? 1 : -1;
       viewIndices.sort((a, b) => compareCells(getSortValue(a), getSortValue(b)) * direction);
@@ -249,11 +253,8 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
 }
 
 function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
-  const query = createViewQuery(request);
+  const query = createViewQuery(request, { getRow });
   for (const columnIndex of query.duplicateColumns) query.duplicateValues.set(columnIndex, getDuplicateValues(columnIndex));
-  for (let index = 0; index < rowCount; index += 1) {
-    const row = getRow(index);
-    if (row) query.addRow(index, row);
-  }
-  return query.finish((index) => getRow(index)?.[query.sortColumn]);
+  for (let index = 0; index < rowCount; index += 1) query.addRow(index);
+  return query.finish();
 }

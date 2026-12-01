@@ -214,6 +214,31 @@ test("all parts of an export use the format selected when it started", async () 
   assert.deepEqual(calls.filter(([name]) => name === "xlsx" || name === "csv"), [["xlsx", 0], ["xlsx", 1]]);
 });
 
+test("a sheet switch within one workbook cannot mix split export parts", async () => {
+  const { context, state } = createLargeDataApp();
+  state.largeData = null;
+  state.rows = [["original 1"], ["original 2"]];
+  state.headers = ["original header"];
+  state.file = { name: "book.xlsx", size: 10 };
+  state.visibleColumns = [true];
+  state.columnOrder = [0];
+  vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
+  context.els.exportFormatSelect = { value: "csv" };
+  context.escapeCsv = String;
+  context.getFilteredExportRowGroups = () => [[0], [1]];
+  context.pickExportDirectory = async () => ({ directory: {}, cancelled: false });
+  const parts = [];
+  context.saveTextFileToDirectory = async (directory, filename, chunks) => {
+    parts.push([filename, [...chunks].join("")]);
+    state.rows = [["replacement 1"], ["replacement 2"]];
+    state.headers = ["new header"];
+  };
+  context.closeExportPopover = () => {};
+  context.showToast = () => {};
+  await context.exportFilteredTable();
+  assert.deepEqual(parts, [["book-filtered_part1.csv", "original header\r\noriginal 1"]]);
+});
+
 test("restoring a draft in large-file mode reads the real original before writing an uncached row", async () => {
   const { context, state, posted, calls, replyCell } = createLargeDataApp();
   state.pendingRecoveryDraft = { key: "draft-key", changes: [{ rowIndex: 2, columnIndex: 1, value: "edited" }] };

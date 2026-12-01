@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-fwn9AQlYkEcrVKDolD6L7fgGW3gJ04Ml/bVu5Jkiqc0='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-O/kZas0+Nu0nGcKc3z8gZHBklSQ8pi5+AlAotIwj4Tk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -5786,7 +5786,7 @@ function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
   return duplicates;
 }
 
-function createViewQuery(request, duplicateKey = (value) => String(value ?? "")) {
+function createViewQuery(request, { getRow, duplicateKey = (value) => String(value ?? "") } = {}) {
   const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
   const hiddenRows = new Set(request.hiddenRows || []);
   const filters = (request.filters || []).map((filter) => ({
@@ -5802,6 +5802,10 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
 
   function addRow(index, row) {
     if (hiddenRows.has(index)) return false;
+    if (getRow) {
+      row = getRow(index);
+      if (!row) return false;
+    }
     if (needsRows) {
       if (!rowPassesColumnFilters(row, filters)) return false;
       for (const [columnIndex, values] of duplicateValues) {
@@ -5815,7 +5819,7 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
     return true;
   }
 
-  function finish(getSortValue) {
+  function finish(getSortValue = (index) => getRow(index)?.[sortColumn]) {
     if (sortColumn >= 0) {
       const direction = request.sort.direction === "asc" ? 1 : -1;
       viewIndices.sort((a, b) => compareCells(getSortValue(a), getSortValue(b)) * direction);
@@ -5827,13 +5831,10 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
 }
 
 function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
-  const query = createViewQuery(request);
+  const query = createViewQuery(request, { getRow });
   for (const columnIndex of query.duplicateColumns) query.duplicateValues.set(columnIndex, getDuplicateValues(columnIndex));
-  for (let index = 0; index < rowCount; index += 1) {
-    const row = getRow(index);
-    if (row) query.addRow(index, row);
-  }
-  return query.finish((index) => getRow(index)?.[query.sortColumn]);
+  for (let index = 0; index < rowCount; index += 1) query.addRow(index);
+  return query.finish();
 }
 
 let queryChunks = [];
@@ -6333,7 +6334,7 @@ function findDuplicateColumnValues(rowCount, getRow, columnIndex) {
   return duplicates;
 }
 
-function createViewQuery(request, duplicateKey = (value) => String(value ?? "")) {
+function createViewQuery(request, { getRow, duplicateKey = (value) => String(value ?? "") } = {}) {
   const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
   const hiddenRows = new Set(request.hiddenRows || []);
   const filters = (request.filters || []).map((filter) => ({
@@ -6349,6 +6350,10 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
 
   function addRow(index, row) {
     if (hiddenRows.has(index)) return false;
+    if (getRow) {
+      row = getRow(index);
+      if (!row) return false;
+    }
     if (needsRows) {
       if (!rowPassesColumnFilters(row, filters)) return false;
       for (const [columnIndex, values] of duplicateValues) {
@@ -6362,7 +6367,7 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
     return true;
   }
 
-  function finish(getSortValue) {
+  function finish(getSortValue = (index) => getRow(index)?.[sortColumn]) {
     if (sortColumn >= 0) {
       const direction = request.sort.direction === "asc" ? 1 : -1;
       viewIndices.sort((a, b) => compareCells(getSortValue(a), getSortValue(b)) * direction);
@@ -6374,13 +6379,10 @@ function createViewQuery(request, duplicateKey = (value) => String(value ?? ""))
 }
 
 function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
-  const query = createViewQuery(request);
+  const query = createViewQuery(request, { getRow });
   for (const columnIndex of query.duplicateColumns) query.duplicateValues.set(columnIndex, getDuplicateValues(columnIndex));
-  for (let index = 0; index < rowCount; index += 1) {
-    const row = getRow(index);
-    if (row) query.addRow(index, row);
-  }
-  return query.finish((index) => getRow(index)?.[query.sortColumn]);
+  for (let index = 0; index < rowCount; index += 1) query.addRow(index);
+  return query.finish();
 }
 
 const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
@@ -9500,7 +9502,7 @@ async function getDuplicateValues(columnIndex, token = null) {
 }
 
 async function runQuery(request, token) {
-  const query = createViewQuery(request, fingerprintValue);
+  const query = createViewQuery(request, { duplicateKey: fingerprintValue });
   for (const columnIndex of query.duplicateColumns) {
     const values = await getDuplicateValues(Number(columnIndex), token);
     if (!values) return null;
@@ -10471,7 +10473,7 @@ self.onmessage = (event) => {
         return duplicates;
       }
 
-      function createViewQuery(request, duplicateKey = (value) => String(value ?? "")) {
+      function createViewQuery(request, { getRow, duplicateKey = (value) => String(value ?? "") } = {}) {
         const needle = request.query ? normalizeForSearch(request.query, request.caseSensitive) : "";
         const hiddenRows = new Set(request.hiddenRows || []);
         const filters = (request.filters || []).map((filter) => ({
@@ -10487,6 +10489,10 @@ self.onmessage = (event) => {
 
         function addRow(index, row) {
           if (hiddenRows.has(index)) return false;
+          if (getRow) {
+            row = getRow(index);
+            if (!row) return false;
+          }
           if (needsRows) {
             if (!rowPassesColumnFilters(row, filters)) return false;
             for (const [columnIndex, values] of duplicateValues) {
@@ -10500,7 +10506,7 @@ self.onmessage = (event) => {
           return true;
         }
 
-        function finish(getSortValue) {
+        function finish(getSortValue = (index) => getRow(index)?.[sortColumn]) {
           if (sortColumn >= 0) {
             const direction = request.sort.direction === "asc" ? 1 : -1;
             viewIndices.sort((a, b) => compareCells(getSortValue(a), getSortValue(b)) * direction);
@@ -10512,13 +10518,10 @@ self.onmessage = (event) => {
       }
 
       function runViewQuery(request, rowCount, getRow, getDuplicateValues) {
-        const query = createViewQuery(request);
+        const query = createViewQuery(request, { getRow });
         for (const columnIndex of query.duplicateColumns) query.duplicateValues.set(columnIndex, getDuplicateValues(columnIndex));
-        for (let index = 0; index < rowCount; index += 1) {
-          const row = getRow(index);
-          if (row) query.addRow(index, row);
-        }
-        return query.finish((index) => getRow(index)?.[query.sortColumn]);
+        for (let index = 0; index < rowCount; index += 1) query.addRow(index);
+        return query.finish();
       }
 
       const DEFAULT_EMPTY_RATIO_THRESHOLD = 0.6;
@@ -18854,13 +18857,18 @@ self.onmessage = (event) => {
           .filter((group) => group.length);
       }
 
-      function ensureExportDataset(loadToken) {
-        if (!isCurrentLoad(loadToken)) throw new Error("数据集已更换，导出已中止");
+      function captureExportDataset() {
+        const { loadToken, rows } = state;
+        return () => isCurrentLoad(loadToken) && rows === state.rows;
+      }
+
+      function ensureExportDataset(isCurrentDataset) {
+        if (!isCurrentDataset()) throw new Error("数据集已更换，导出已中止");
       }
 
       async function exportFilteredCsv(rowIndexes = state.viewIndices, suffix = "", options = {}) {
         if (!state.rows.length) return;
-        const loadToken = state.loadToken;
+        const isCurrentDataset = captureExportDataset();
         const visibleColumns = getVisibleColumnIndexes();
         const header = visibleColumns.map((col) => escapeCsv(state.headers[col])).join(",");
         if (isLargeDataMode()) {
@@ -18874,27 +18882,27 @@ self.onmessage = (event) => {
           if (target.cancelled) return false;
           const parts = target.writable ? null : [header];
           try {
-            ensureExportDataset(loadToken);
+            ensureExportDataset(isCurrentDataset);
             if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
               throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
             }
             if (target.writable) await target.writable.write(`\ufeff${header}`);
             for (let start = 0; start < indexes.length; start += LARGE_EXPORT_BATCH_ROWS) {
-              ensureExportDataset(loadToken);
+              ensureExportDataset(isCurrentDataset);
               const rows = await getLargeDataRows(indexes.slice(start, start + LARGE_EXPORT_BATCH_ROWS));
               for (const row of rows) {
-                ensureExportDataset(loadToken);
+                ensureExportDataset(isCurrentDataset);
                 const line = `\r\n${visibleColumns.map((col) => escapeCsv(row?.[col] ?? "")).join(",")}`;
                 if (target.writable) await target.writable.write(line);
                 else parts.push(line);
               }
-              ensureExportDataset(loadToken);
+              ensureExportDataset(isCurrentDataset);
               setProgress(Math.min(0.98, (start + rows.length) / Math.max(1, indexes.length)), `导出 CSV · ${Math.min(start + rows.length, indexes.length).toLocaleString()} / ${indexes.length.toLocaleString()} 行`);
             }
-            ensureExportDataset(loadToken);
+            ensureExportDataset(isCurrentDataset);
             if (target.writable) await target.writable.close();
             else await saveTextFile(filename, parts);
-            if (isCurrentLoad(loadToken)) setProgress(1, "CSV 导出完成");
+            if (isCurrentDataset()) setProgress(1, "CSV 导出完成");
             return true;
           } catch (error) {
             if (target.writable?.abort) await target.writable.abort().catch(() => {});
@@ -18931,7 +18939,7 @@ self.onmessage = (event) => {
 
       async function exportFilteredXlsx(rowIndexes = state.viewIndices, suffix = "", options = {}) {
         if (!state.rows.length) return;
-        const loadToken = state.loadToken;
+        const isCurrentDataset = captureExportDataset();
         if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {
           throw new Error("大文件暂不支持 XLSX 导出；XLSX 必须在内存中构建完整工作簿，请改用流式 CSV 导出。");
         }
@@ -18942,7 +18950,7 @@ self.onmessage = (event) => {
           const indexes = Array.from(rowIndexes);
           for (let start = 0; start < indexes.length; start += 500) {
             const rows = await getLargeDataRows(indexes.slice(start, start + 500));
-            ensureExportDataset(loadToken);
+            ensureExportDataset(isCurrentDataset);
             matrix.push(...rows.map((row) => visibleColumns.map((col) => row?.[col] || "")));
             setProgress(Math.min(0.94, (start + rows.length) / Math.max(1, indexes.length) * 0.94), "准备 XLSX 导出");
           }
@@ -18951,12 +18959,12 @@ self.onmessage = (event) => {
         }
         const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
         const buffer = await exportXlsxInWorker(matrix);
-        ensureExportDataset(loadToken);
+        ensureExportDataset(isCurrentDataset);
         const filename = `${base}-filtered${suffix}.xlsx`;
         const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         if (options.directory) await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
         else await saveBinaryFile(filename, buffer, mime);
-        if (isCurrentLoad(loadToken)) els.leftStatus.textContent = "已导出 XLSX 文件";
+        if (isCurrentDataset()) els.leftStatus.textContent = "已导出 XLSX 文件";
       }
 
       function exportXlsxInWorker(matrix) {
@@ -18979,7 +18987,7 @@ self.onmessage = (event) => {
       }
 
       async function exportFilteredTable() {
-        const loadToken = state.loadToken;
+        const isCurrentDataset = captureExportDataset();
         const format = els.exportFormatSelect.value;
         try {
           const rowGroups = getFilteredExportRowGroups();
@@ -18990,7 +18998,7 @@ self.onmessage = (event) => {
           }
           // 多份导出先让用户选一次目录，避免每份都弹一次系统保存对话框
           const picked = rowGroups.length > 1 ? await pickExportDirectory() : { directory: null, cancelled: false };
-          if (!isCurrentLoad(loadToken)) return;
+          if (!isCurrentDataset()) return;
           if (picked.cancelled) {
             els.leftStatus.textContent = "已取消导出";
             return;
@@ -19004,7 +19012,7 @@ self.onmessage = (event) => {
               const exported = await exportFilteredCsv(rowGroups[partIndex], suffix, options);
               if (exported === false) return;
             }
-            if (!isCurrentLoad(loadToken)) return;
+            if (!isCurrentDataset()) return;
           }
           const exportedRows = rowGroups.reduce((total, group) => total + group.length, 0);
           const message = rowGroups.length > 1
@@ -19014,7 +19022,7 @@ self.onmessage = (event) => {
           closeExportPopover();
           showToast(message);
         } catch (error) {
-          if (!isCurrentLoad(loadToken)) return;
+          if (!isCurrentDataset()) return;
           els.leftStatus.textContent = `导出失败：${error.message}`;
           showToast(`导出失败：${error.message}`, { tone: "error" });
         }
