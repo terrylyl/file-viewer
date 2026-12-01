@@ -53,6 +53,7 @@ const scriptSources = {
     "src/app/column-filter-menu.js",
     "src/app/columns.js",
     "src/app/dataset.js",
+    "src/app/dataset-summary.js",
     "src/app/import.js",
     "src/app/export.js",
     "src/app/main.js",

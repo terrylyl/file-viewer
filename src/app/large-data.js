@@ -151,17 +151,6 @@ function requestLargePreviews(rowIndices) {
     .finally(() => indices.forEach((rowIndex) => pendingPreviewRows.delete(rowIndex)));
 }
 
-function prefetchLargePreviews(rowIndices) {
-  if (!isLargeDataMode()) return;
-  const data = state.largeData;
-  requestLargePreviews(rowIndices).then((rows) => {
-    if (data !== state.largeData || !rows.length) return;
-    renderRowsOnly();
-  }).catch((error) => {
-    if (data === state.largeData) els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
-  });
-}
-
 function requestLargeCell(rowIndex, columnIndex) {
   if (!isLargeDataMode()) return Promise.resolve(null);
   const data = state.largeData;
@@ -181,18 +170,6 @@ function requestLargeCell(rowIndex, columnIndex) {
   return promise;
 }
 
-function prefetchLargeCell(rowIndex, columnIndex, options = {}) {
-  if (!isLargeDataMode()) return;
-  const data = state.largeData;
-  requestLargeCell(rowIndex, columnIndex).then((cell) => {
-    if (data !== state.largeData || !cell) return;
-    if (options.detail !== false) renderDetail();
-    if (state.modalCell && options.modal !== false) renderModal();
-  }).catch((error) => {
-    if (data === state.largeData) els.leftStatus.textContent = `读取完整单元格失败：${error.message}`;
-  });
-}
-
 function requestLargeRows(rowIndices, options = {}) {
   if (!isLargeDataMode()) return Promise.resolve((rowIndices || []).map((rowIndex) => getDataRow(rowIndex)));
   const data = state.largeData;
@@ -210,19 +187,6 @@ function requestLargeRows(rowIndices, options = {}) {
   });
 }
 
-function prefetchLargeRows(rowIndices, options = {}) {
-  if (!isLargeDataMode()) return;
-  const data = state.largeData;
-  requestLargeRows(rowIndices, { cache: true }).then((rows) => {
-    if (data !== state.largeData || !rows.length) return;
-    renderGrid();
-    if (options.detail !== false) renderDetail();
-    if (state.modalCell && options.modal !== false) renderModal();
-  }).catch((error) => {
-    if (data === state.largeData) els.leftStatus.textContent = `读取大文件数据失败：${error.message}`;
-  });
-}
-
 async function getLargeDataRows(rowIndices) {
   if (!isLargeDataMode()) return (rowIndices || []).map((rowIndex) => getDataRow(rowIndex));
   const rows = await requestLargeRows(rowIndices, { cache: false });
@@ -230,8 +194,7 @@ async function getLargeDataRows(rowIndices) {
   return (rowIndices || []).map((rowIndex) => rowsByIndex.get(rowIndex));
 }
 
-function initializeLargeDataWorker(worker, result) {
-  terminateQueryWorker();
+function initializeLargeDataWorker(worker, rowCount, { onMessage, onFailure }) {
   state.largeDataWorker = worker;
   const data = state.largeData = {
     rowCache: new Map(),
@@ -249,29 +212,12 @@ function initializeLargeDataWorker(worker, result) {
     pendingMutation: null,
     workerError: null,
   };
-  state.rows = createLargeRows(result.rowCount || 0);
+  state.rows = createLargeRows(rowCount || 0);
   state.rowChunks = [];
   worker.onmessage = (event) => {
     if (worker !== state.largeDataWorker || data.workerError) return;
     const message = event.data || {};
-    if (message.type === "progress") {
-      setProgress(message.progress, message.stage);
-      return;
-    }
-    if (message.type === "query-progress") {
-      if (message.token === state.queryToken) setProgress(message.progress, message.stage);
-      return;
-    }
-    if (message.type === "query-complete") {
-      if (message.token !== state.queryToken) return;
-      applyQueryResult(message.result || { viewIndices: [], matchedRows: [] });
-      return;
-    }
-    if (message.type === "query-error") {
-      failIndexedQueryRequest("query", message.token, message.message);
-      return;
-    }
-    if (applyColumnScanReply(message)) return;
+    if (onMessage(message)) return;
     const pending = data.pendingRequests.get(message.token);
     if (!pending) return;
     data.pendingRequests.delete(message.token);
@@ -283,8 +229,7 @@ function initializeLargeDataWorker(worker, result) {
     data.workerError = new Error(message);
     worker.terminate();
     rejectLargeDataRequests(data, data.workerError);
-    settlePendingColumnScans("error", message);
-    els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
+    onFailure(message);
   };
   worker.onerror = (event) => {
     event.preventDefault?.();

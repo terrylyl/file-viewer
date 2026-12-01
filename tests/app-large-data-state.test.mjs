@@ -100,7 +100,10 @@ function createLargeDataApp({ realEditRefresh = false } = {}) {
   }
   const visibleRows = vm.runInContext("visibleRows", context);
   visibleRows.replace([0, 1, 2], true);
-  context.initializeLargeDataWorker(worker, { rowCount: 3 });
+  context.initializeLargeDataWorker(worker, 3, {
+    onMessage: context.applyIndexedSessionMessage,
+    onFailure: context.reportIndexedSessionError,
+  });
   const replyCell = (request, value, error = null) => worker.onmessage({ data: error
     ? { type: "error", token: request.token, message: error }
     : { type: "cell", token: request.token, cell: { rowIndex: request.rowIndex, columnIndex: request.columnIndex, value } } });

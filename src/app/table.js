@@ -1,3 +1,29 @@
+let workspaceRevealTimer = 0;
+
+function finishWorkspaceReveal() {
+  if (workspaceRevealTimer) window.clearTimeout(workspaceRevealTimer);
+  workspaceRevealTimer = 0;
+  els.appRoot.classList.remove("workspace-revealing", "workspace-reveal-active");
+  els.emptyState.style.display = state.rows.length ? "none" : "grid";
+}
+
+function beginWorkspaceReveal() {
+  if (workspaceRevealTimer) window.clearTimeout(workspaceRevealTimer);
+  workspaceRevealTimer = 0;
+  els.appRoot.classList.remove("workspace-reveal-active");
+  els.appRoot.classList.add("workspace-revealing");
+  els.emptyState.style.display = "grid";
+}
+
+function activateWorkspaceReveal() {
+  if (els.appRoot.classList.contains("workspace-reveal-active")) return;
+  requestAnimationFrame(() => {
+    if (!els.appRoot.classList.contains("workspace-revealing")) return;
+    els.appRoot.classList.add("workspace-reveal-active");
+    workspaceRevealTimer = window.setTimeout(finishWorkspaceReveal, 240);
+  });
+}
+
 function appendHighlightedText(parent, text, query) {
   const value = text == null ? "" : String(text);
   if (!query) {
@@ -838,4 +864,15 @@ function dragColumn(fromColumn, toColumn) {
   renderColumnPopover();
   renderColumnOverview();
   renderGrid();
+}
+
+function prefetchLargePreviews(rowIndices) {
+  if (!isLargeDataMode()) return;
+  const data = state.largeData;
+  requestLargePreviews(rowIndices).then((rows) => {
+    if (data !== state.largeData || !rows.length) return;
+    renderRowsOnly();
+  }).catch((error) => {
+    if (data === state.largeData) els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
+  });
 }

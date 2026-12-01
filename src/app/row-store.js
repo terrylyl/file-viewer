@@ -124,3 +124,15 @@ function touchCellVersion(rowIndex, columnIndex) {
   const key = getCellKey(rowIndex, columnIndex);
   state.cellVersions.set(key, (state.cellVersions.get(key) || 0) + 1);
 }
+
+function reindexCellKeyMap(map, removedColumnIndex) {
+  const next = new Map();
+  for (const [key, value] of map.entries()) {
+    const [rowPart, columnPart] = key.split(":");
+    const columnIndex = Number(columnPart);
+    if (columnIndex === removedColumnIndex) continue;
+    const nextColumnIndex = columnIndex > removedColumnIndex ? columnIndex - 1 : columnIndex;
+    next.set(`${rowPart}:${nextColumnIndex}`, value);
+  }
+  return next;
+}

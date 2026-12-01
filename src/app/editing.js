@@ -331,18 +331,6 @@ function restoreUndoHistory(entry) {
   syncEditSummary();
 }
 
-function reindexCellKeyMap(map, removedColumnIndex) {
-  const next = new Map();
-  for (const [key, value] of map.entries()) {
-    const [rowPart, columnPart] = key.split(":");
-    const columnIndex = Number(columnPart);
-    if (columnIndex === removedColumnIndex) continue;
-    const nextColumnIndex = columnIndex > removedColumnIndex ? columnIndex - 1 : columnIndex;
-    next.set(`${rowPart}:${nextColumnIndex}`, value);
-  }
-  return next;
-}
-
 function reindexEditHistory(history, removedColumnIndex) {
   return history
     .map((entry) => {
@@ -635,4 +623,29 @@ function closeContextMenu() {
 function handleDocumentPointerDown(event) {
   state.lastPointerDownTarget = event.target instanceof Node ? event.target : null;
   if (!eventPathContains(event, els.contextMenu)) closeContextMenu();
+}
+
+function prefetchLargeCell(rowIndex, columnIndex, options = {}) {
+  if (!isLargeDataMode()) return;
+  const data = state.largeData;
+  requestLargeCell(rowIndex, columnIndex).then((cell) => {
+    if (data !== state.largeData || !cell) return;
+    if (options.detail !== false) renderDetail();
+    if (state.modalCell && options.modal !== false) renderModal();
+  }).catch((error) => {
+    if (data === state.largeData) els.leftStatus.textContent = `读取完整单元格失败：${error.message}`;
+  });
+}
+
+function prefetchLargeRows(rowIndices, options = {}) {
+  if (!isLargeDataMode()) return;
+  const data = state.largeData;
+  requestLargeRows(rowIndices, { cache: true }).then((rows) => {
+    if (data !== state.largeData || !rows.length) return;
+    renderGrid();
+    if (options.detail !== false) renderDetail();
+    if (state.modalCell && options.modal !== false) renderModal();
+  }).catch((error) => {
+    if (data === state.largeData) els.leftStatus.textContent = `读取大文件数据失败：${error.message}`;
+  });
 }

@@ -45,7 +45,8 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
 - `src/app/column-filter-menu.js` 管理列筛选弹层、活动列、搜索草稿和界面事件的行为。
 - `src/app/columns.js` 管理列概览、派生与拼接列、列重命名和删除。
-- `src/app/dataset.js` 负责发布活动数据集、重置随表状态、同步界面及维护编辑后的异常信息。
+- `src/app/dataset.js` 负责发布活动数据集、重置随表状态并协调界面更新。
+- `src/app/dataset-summary.js` 负责文件摘要与异常行统计，供数据集发布和编辑流程使用。
 - `src/app/import.js` 负责文件类型选择、读取、Worker 装载与 Excel 工作表请求。
 - `src/app/export.js`: filtered CSV/XLSX export and split-range planning UI.
 - `src/app/main.js`: command palette, workspace shortcuts, event wiring, and application startup.

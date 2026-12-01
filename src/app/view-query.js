@@ -38,6 +38,27 @@ function failIndexedQueryRequest(kind, token, message, columnIndex) {
   applyColumnScanReply({ type: `${kind}-error`, token, columnIndex, message });
 }
 
+function applyIndexedSessionMessage(message) {
+  if (message.type === "progress" || message.type === "query-progress") {
+    if (message.type === "progress" || message.token === state.queryToken) setProgress(message.progress, message.stage);
+    return true;
+  }
+  if (message.type === "query-complete") {
+    if (message.token === state.queryToken) applyQueryResult(message.result || { viewIndices: [], matchedRows: [] });
+    return true;
+  }
+  if (message.type === "query-error") {
+    failIndexedQueryRequest("query", message.token, message.message);
+    return true;
+  }
+  return applyColumnScanReply(message);
+}
+
+function reportIndexedSessionError(message) {
+  settlePendingColumnScans("error", message);
+  els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
+}
+
 function postQueryWorkerRequest(kind, token, payload) {
   const indexed = isLargeDataMode();
   const data = indexed ? state.largeData : null;

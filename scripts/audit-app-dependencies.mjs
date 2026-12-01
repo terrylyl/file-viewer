@@ -100,9 +100,12 @@ const stateToApp = edges.filter(({ from, to }) => from === "src/app/state.js" &&
 const rowStoreToWorkflow = edges.filter(({ from, to }) => (
   from === "src/app/row-store.js" && belongsToApp(to) && to !== "src/app/state.js"
 ));
+const indexedTransportToWorkflow = edges.filter(({ from, to }) => (
+  from === "src/app/large-data.js" && belongsToApp(to) && !["src/app/row-store.js", "src/app/state.js"].includes(to)
+));
 const cyclic = edges.filter((edge) => edge.cyclic);
 if (mode === "--graph") {
-  console.log(JSON.stringify({ edges, sharedToApp: upward, entryImports, stateToApp, rowStoreToWorkflow, cyclicCount: cyclic.length }, null, 2));
+  console.log(JSON.stringify({ edges, sharedToApp: upward, entryImports, stateToApp, rowStoreToWorkflow, indexedTransportToWorkflow, cyclicCount: cyclic.length }, null, 2));
 } else {
   const baseline = JSON.parse(readFileSync(new URL("app-cycle-baseline.json", import.meta.url), "utf8"));
   const baselineCycles = new Set(Object.entries(baseline).flatMap(([from, targets]) => targets.map((to) => edgeKey({ from, to }))));
@@ -119,7 +122,8 @@ if (mode === "--graph") {
     entryImports,
     stateToApp,
     rowStoreToWorkflow,
+    indexedTransportToWorkflow,
   }, null, 2));
   if (added.length || resolved.length) process.exitCode = 1;
 }
-if (upward.length || entryImports.length || stateToApp.length || rowStoreToWorkflow.length) process.exitCode = 1;
+if (upward.length || entryImports.length || stateToApp.length || rowStoreToWorkflow.length || indexedTransportToWorkflow.length) process.exitCode = 1;

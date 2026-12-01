@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const app = ["shared/issues", "shared/filters", "shared/column-profile", "app/state", "app/row-store", "app/visible-rows", "app/filtering", "app/profile", "app/view-query", "app/columns", "app/dataset"]
+const app = ["shared/issues", "shared/filters", "shared/column-profile", "app/state", "app/row-store", "app/visible-rows", "app/filtering", "app/profile", "app/view-query", "app/columns", "app/dataset", "app/dataset-summary"]
   .map((name) => readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8")).join("\n\n");
 
 function createWorkspace() {
@@ -26,7 +26,7 @@ function createWorkspace() {
     "setMobileToolsExpanded", "clearAllColumnFilters", "invalidateColumnValueCache", "invalidateColumnProfileCache",
     "clearSelectionToSelected", "normalizeSelectionForCurrentView", "updateSearchColumns", "renderColumnPopover",
     "renderColumnOverview", "renderFilteredRowStats", "renderGrid", "renderDetail", "checkForRecoveryDraft",
-    "updateClipboardImportButton", "setProgress",
+    "updateClipboardImportButton", "setProgress", "finishWorkspaceReveal", "beginWorkspaceReveal",
   ]) context[name] = () => {};
   return { context, replies, ...vm.runInContext("({ state, els, visibleRows })", context) };
 }
