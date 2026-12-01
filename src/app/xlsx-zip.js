@@ -325,7 +325,11 @@ async function convertSelectedXlsxSheetToCsv() {
     setProgress(0.72, "生成 CSV");
     const { parts, rowCount } = convertXlsxSheetXmlToCsvParts(sheetXml, sharedStrings);
     const filename = `${getSafeFilenamePart(getXlsxFileBaseName(context.file))}-${getSafeFilenamePart(sheet.name)}.csv`;
-    await saveTextFile(filename, parts);
+    if (!await saveTextFile(filename, parts)) {
+      els.xlsxConvertStatus.textContent = "已取消保存 CSV";
+      setProgress(0, "已取消保存 CSV");
+      return;
+    }
     els.xlsxConvertStatus.textContent = `已转换 ${rowCount.toLocaleString()} 行：${filename}`;
     setProgress(1, "CSV 转换完成");
   } catch (error) {

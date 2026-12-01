@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-6uYMzt2HCdwIkmGOSWCSEPWKB6SWWuShvsg/QFrhm98='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-iAvO4DZLC2nYDW6MBoeHj55HRFQ0EEnErfsck56zdIM='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12726,13 +12726,13 @@ self.onmessage = (event) => {
             const writable = await handle.createWritable();
             await writable.write(new Blob([buffer], { type: mime }));
             await writable.close();
-            els.leftStatus.textContent = "已导出 XLSX 文件";
-            return;
+            return true;
           } catch (error) {
-            if (error?.name === "AbortError") return;
+            if (error?.name === "AbortError") return false;
           }
         }
         downloadBinaryFile(filename, buffer, mime);
+        return true;
       }
 
       async function openTextFileWritable(filename) {
@@ -12780,23 +12780,22 @@ self.onmessage = (event) => {
             const writable = await handle.createWritable();
             await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
             await writable.close();
-            els.leftStatus.textContent = "已导出文件";
-            return;
+            return true;
           } catch (error) {
-            if (error && error.name === "AbortError") return;
+            if (error?.name === "AbortError") return false;
             try {
               const handle = await window.showSaveFilePicker({ suggestedName: filename });
               const writable = await handle.createWritable();
               await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
               await writable.close();
-              els.leftStatus.textContent = "已导出文件";
-              return;
+              return true;
             } catch (fallbackError) {
-              if (fallbackError && fallbackError.name === "AbortError") return;
+              if (fallbackError?.name === "AbortError") return false;
             }
           }
         }
         downloadText(filename, parts, mime);
+        return true;
       }
 
       function escapeHtml(value) {
@@ -13237,7 +13236,11 @@ self.onmessage = (event) => {
           setProgress(0.72, "生成 CSV");
           const { parts, rowCount } = convertXlsxSheetXmlToCsvParts(sheetXml, sharedStrings);
           const filename = `${getSafeFilenamePart(getXlsxFileBaseName(context.file))}-${getSafeFilenamePart(sheet.name)}.csv`;
-          await saveTextFile(filename, parts);
+          if (!await saveTextFile(filename, parts)) {
+            els.xlsxConvertStatus.textContent = "已取消保存 CSV";
+            setProgress(0, "已取消保存 CSV");
+            return;
+          }
           els.xlsxConvertStatus.textContent = `已转换 ${rowCount.toLocaleString()} 行：${filename}`;
           setProgress(1, "CSV 转换完成");
         } catch (error) {
@@ -18969,7 +18972,7 @@ self.onmessage = (event) => {
             }
             ensureExportDataset(isCurrentDataset);
             if (target.writable) await target.writable.close();
-            else await saveTextFile(filename, parts);
+            else if (!await saveTextFile(filename, parts)) return false;
             if (isCurrentDataset()) setProgress(1, "CSV 导出完成");
             return true;
           } catch (error) {
@@ -18990,8 +18993,8 @@ self.onmessage = (event) => {
         if (chunk.length) parts.push(chunk.join(""));
         const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
         const filename = `${base}-filtered${suffix}.csv`;
-        if (options.directory) await saveTextFileToDirectory(options.directory, filename, parts);
-        else await saveTextFile(filename, parts);
+        if (!options.directory) return saveTextFile(filename, parts);
+        await saveTextFileToDirectory(options.directory, filename, parts);
         return true;
       }
 
@@ -19030,9 +19033,9 @@ self.onmessage = (event) => {
         ensureExportDataset(isCurrentDataset);
         const filename = `${base}-filtered${suffix}.xlsx`;
         const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-        if (options.directory) await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
-        else await saveBinaryFile(filename, buffer, mime);
-        if (isCurrentDataset()) els.leftStatus.textContent = "已导出 XLSX 文件";
+        if (!options.directory) return saveBinaryFile(filename, buffer, mime);
+        await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
+        return true;
       }
 
       function exportXlsxInWorker(matrix) {
@@ -19074,13 +19077,14 @@ self.onmessage = (event) => {
           const options = { directory: picked.directory };
           for (let partIndex = 0; partIndex < rowGroups.length; partIndex += 1) {
             const suffix = rowGroups.length > 1 ? `_part${partIndex + 1}` : "";
-            if (format === "xlsx") {
-              await exportFilteredXlsx(rowGroups[partIndex], suffix, options);
-            } else {
-              const exported = await exportFilteredCsv(rowGroups[partIndex], suffix, options);
-              if (exported === false) return;
-            }
+            const exported = format === "xlsx"
+              ? await exportFilteredXlsx(rowGroups[partIndex], suffix, options)
+              : await exportFilteredCsv(rowGroups[partIndex], suffix, options);
             if (!isCurrentDataset()) return;
+            if (exported === false) {
+              els.leftStatus.textContent = "已取消导出";
+              return;
+            }
           }
           const exportedRows = rowGroups.reduce((total, group) => total + group.length, 0);
           const message = rowGroups.length > 1

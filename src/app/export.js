@@ -399,7 +399,7 @@ async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options 
       }
       ensureExportDataset(isCurrentDataset);
       if (target.writable) await target.writable.close();
-      else await saveTextFile(filename, parts);
+      else if (!await saveTextFile(filename, parts)) return false;
       if (isCurrentDataset()) setProgress(1, "CSV 导出完成");
       return true;
     } catch (error) {
@@ -420,8 +420,8 @@ async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options 
   if (chunk.length) parts.push(chunk.join(""));
   const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
   const filename = `${base}-filtered${suffix}.csv`;
-  if (options.directory) await saveTextFileToDirectory(options.directory, filename, parts);
-  else await saveTextFile(filename, parts);
+  if (!options.directory) return saveTextFile(filename, parts);
+  await saveTextFileToDirectory(options.directory, filename, parts);
   return true;
 }
 
@@ -460,9 +460,9 @@ async function exportFilteredXlsx(rowIndexes = visibleRows, suffix = "", options
   ensureExportDataset(isCurrentDataset);
   const filename = `${base}-filtered${suffix}.xlsx`;
   const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  if (options.directory) await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
-  else await saveBinaryFile(filename, buffer, mime);
-  if (isCurrentDataset()) els.leftStatus.textContent = "已导出 XLSX 文件";
+  if (!options.directory) return saveBinaryFile(filename, buffer, mime);
+  await saveBinaryFileToDirectory(options.directory, filename, buffer, mime);
+  return true;
 }
 
 function exportXlsxInWorker(matrix) {
@@ -504,13 +504,14 @@ async function exportFilteredTable() {
     const options = { directory: picked.directory };
     for (let partIndex = 0; partIndex < rowGroups.length; partIndex += 1) {
       const suffix = rowGroups.length > 1 ? `_part${partIndex + 1}` : "";
-      if (format === "xlsx") {
-        await exportFilteredXlsx(rowGroups[partIndex], suffix, options);
-      } else {
-        const exported = await exportFilteredCsv(rowGroups[partIndex], suffix, options);
-        if (exported === false) return;
-      }
+      const exported = format === "xlsx"
+        ? await exportFilteredXlsx(rowGroups[partIndex], suffix, options)
+        : await exportFilteredCsv(rowGroups[partIndex], suffix, options);
       if (!isCurrentDataset()) return;
+      if (exported === false) {
+        els.leftStatus.textContent = "已取消导出";
+        return;
+      }
     }
     const exportedRows = rowGroups.reduce((total, group) => total + group.length, 0);
     const message = rowGroups.length > 1

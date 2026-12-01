@@ -99,13 +99,13 @@ async function saveBinaryFile(filename, buffer, mime) {
       const writable = await handle.createWritable();
       await writable.write(new Blob([buffer], { type: mime }));
       await writable.close();
-      els.leftStatus.textContent = "已导出 XLSX 文件";
-      return;
+      return true;
     } catch (error) {
-      if (error?.name === "AbortError") return;
+      if (error?.name === "AbortError") return false;
     }
   }
   downloadBinaryFile(filename, buffer, mime);
+  return true;
 }
 
 async function openTextFileWritable(filename) {
@@ -153,23 +153,22 @@ async function saveTextFile(filename, content, mime = "text/csv;charset=utf-8") 
       const writable = await handle.createWritable();
       await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
       await writable.close();
-      els.leftStatus.textContent = "已导出文件";
-      return;
+      return true;
     } catch (error) {
-      if (error && error.name === "AbortError") return;
+      if (error?.name === "AbortError") return false;
       try {
         const handle = await window.showSaveFilePicker({ suggestedName: filename });
         const writable = await handle.createWritable();
         await writable.write(new Blob(["\ufeff", ...parts], { type: mime }));
         await writable.close();
-        els.leftStatus.textContent = "已导出文件";
-        return;
+        return true;
       } catch (fallbackError) {
-        if (fallbackError && fallbackError.name === "AbortError") return;
+        if (fallbackError?.name === "AbortError") return false;
       }
     }
   }
   downloadText(filename, parts, mime);
+  return true;
 }
 
 function escapeHtml(value) {
