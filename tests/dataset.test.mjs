@@ -15,6 +15,7 @@ function createWorkspace() {
     },
     window: { matchMedia: () => ({ matches: false }) },
     LAYOUT_QUERIES: { desktop: "(min-width: 981px)" },
+    queueMicrotask,
     columnFilterMenu: { close() {}, onValuesReply(...args) { replies.push(args); } },
     canRunLargeExpensiveOperation: () => true,
     getDatasetRecoveryKey: (file) => file?.name || "",
@@ -90,6 +91,7 @@ test("a stopped ordinary query worker releases column scans and ignores late res
   state.detailMode = "profile";
   state.profileColumnIndex = 0;
   context.renderColumnProfile = () => context.requestColumnProfile(0);
+  context.renderDetail = () => { els.leftStatus.textContent = "selected row status"; };
   const worker = {
     postMessage() {},
     terminate() { this.stopped = true; },
@@ -118,4 +120,15 @@ test("a stopped ordinary query worker releases column scans and ignores late res
     viewIndices: [0], matchedRows: [],
   } } });
   assert.deepEqual([...visibleRows], [1]);
+});
+
+test("a queued indexed scan error cannot update a replacement session", async () => {
+  const { context, replies, state } = createWorkspace();
+  state.largeData = { workerError: new Error("indexed worker stopped") };
+  state.largeDataWorker = {};
+
+  context.requestColumnUniqueValues(0);
+  state.largeData = { workerError: null };
+  await Promise.resolve();
+  assert.deepEqual(replies, []);
 });

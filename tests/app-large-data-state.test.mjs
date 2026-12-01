@@ -37,6 +37,7 @@ function createLargeDataApp() {
       addEventListener() {},
       removeEventListener() {},
     },
+    queueMicrotask,
     clearTimeout: (id) => timers.delete(id),
     sessionStorage: {
       getItem: (key) => storage.get(key) ?? null,
@@ -183,7 +184,7 @@ test("starting another load terminates the indexed session and settles its outst
   assert.equal(previousDataset.pendingRequests.size, 0);
 });
 
-test("a stopped indexed worker releases column scans and immediately fails new requests", async () => {
+test("a stopped indexed worker releases column scans and rejects new requests without posting", async () => {
   const { context, state, posted, worker, calls } = createLargeDataApp();
   state.detailMode = "profile";
   state.profileColumnIndex = 1;
@@ -202,9 +203,13 @@ test("a stopped indexed worker releases column scans and immediately fails new r
   assert.equal((await context.requestLargeCell(2, 1)).value, "cached");
   context.requestColumnUniqueValues(1);
   context.requestColumnProfile(1);
+  assert.equal(context.isColumnValuePending(1), true);
+  assert.equal(state.columnProfilePending.size, 1);
+  assert.equal(context.runQueryInWorker({}), true, "virtual rows must not fall back to a synchronous scan");
+  await Promise.resolve();
   assert.equal(context.isColumnValuePending(1), false);
   assert.equal(state.columnProfilePending.size, 0);
-  assert.equal(context.runQueryInWorker({}), true, "virtual rows must not fall back to a synchronous scan");
+  assert.match(context.els.leftStatus.textContent, /worker stopped/);
   assert.equal(posted.length, previousPosts);
 });
 

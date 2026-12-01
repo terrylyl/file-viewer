@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-X/v8MvZDZ0924mTSfTocaZxDN6slLmeuRtfS6Q3tFuo='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-Bco06yUY0LOjJZJFVD4CyvbbXxUBl1StlrynHcDdeSI='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -14001,8 +14001,13 @@ self.onmessage = (event) => {
 
       function postQueryWorkerRequest(kind, token, payload) {
         const indexed = isLargeDataMode();
-        if (indexed && state.largeData.workerError) {
-          failIndexedQueryRequest(kind, token, state.largeData.workerError.message, payload.columnIndex);
+        const data = indexed ? state.largeData : null;
+        if (data?.workerError) {
+          const message = data.workerError.message;
+          // 失败走与 Worker 回执一致的异步顺序，避免被当前界面渲染覆盖。
+          queueMicrotask(() => {
+            if (state.largeData === data) failIndexedQueryRequest(kind, token, message, payload.columnIndex);
+          });
           return;
         }
         const worker = indexed ? state.largeDataWorker : state.queryWorker;
@@ -14017,8 +14022,8 @@ self.onmessage = (event) => {
           if (worker !== state.queryWorker) return;
           terminateQueryWorker();
           settlePendingColumnScans("cancelled");
-          els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
           recomputeView();
+          els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
         };
         try {
           worker = createQueryWorker();

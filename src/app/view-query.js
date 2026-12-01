@@ -40,8 +40,13 @@ function failIndexedQueryRequest(kind, token, message, columnIndex) {
 
 function postQueryWorkerRequest(kind, token, payload) {
   const indexed = isLargeDataMode();
-  if (indexed && state.largeData.workerError) {
-    failIndexedQueryRequest(kind, token, state.largeData.workerError.message, payload.columnIndex);
+  const data = indexed ? state.largeData : null;
+  if (data?.workerError) {
+    const message = data.workerError.message;
+    // 失败走与 Worker 回执一致的异步顺序，避免被当前界面渲染覆盖。
+    queueMicrotask(() => {
+      if (state.largeData === data) failIndexedQueryRequest(kind, token, message, payload.columnIndex);
+    });
     return;
   }
   const worker = indexed ? state.largeDataWorker : state.queryWorker;
@@ -56,8 +61,8 @@ function seedQueryWorker() {
     if (worker !== state.queryWorker) return;
     terminateQueryWorker();
     settlePendingColumnScans("cancelled");
-    els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
     recomputeView();
+    els.leftStatus.textContent = `筛选 Worker 已停止，已切换为本地计算：${message}`;
   };
   try {
     worker = createQueryWorker();
