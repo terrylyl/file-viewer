@@ -24,6 +24,7 @@ function createLargeDataApp() {
   const context = {
     PREVIEW_LIMIT: 500,
     LARGE_CELL_CACHE_MAX_BYTES: 1024 * 1024,
+    LARGE_PREVIEW_CACHE_MAX_BYTES: 1024 * 1024,
     MAX_EDIT_HISTORY: 1000,
     RECOVERY_DRAFT_SESSION_PREFIX: "draft:",
     RECOVERY_DRAFT_SAVE_DELAY: 300,
@@ -74,7 +75,7 @@ function createLargeDataApp() {
   ].join("\n\n"), context);
   for (const name of [
     "invalidateColumnValueCache", "invalidateColumnProfileCache", "refreshIssuesAfterCellEdits",
-    "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "applyColumnProfileReply",
+    "closeManagedDialog", "refreshAfterCellValueBatchChange", "terminateQueryWorker", "applyColumnProfileReply", "setProgress",
     "syncEditSummary", "renderColumnFilterValues", "renderGrid", "renderDetail", "selectCellRange", "focusOperationCell",
   ]) context[name] = stub(name);
   context.getVisibleRowPosition = (rowIndex) => context.state.viewIndices.indexOf(rowIndex);
@@ -88,8 +89,35 @@ function createLargeDataApp() {
       callback();
     }
   };
-  return { context, state: context.state, posted, calls, storage, timers, replyCell, runTimers };
+  return { context, state: context.state, worker, posted, calls, storage, timers, replyCell, runTimers };
 }
+
+test("a failed indexed cell read settles only its own request and permits a retry", async () => {
+  const { context, state, worker, posted, replyCell } = createLargeDataApp();
+  state.queryToken = 1;
+  const cell = context.requestLargeCell(0, 0);
+  const row = context.requestLargeRows([1]);
+  const preview = context.requestLargePreviews([2]);
+  const mutation = context.runLargeDataMutation("patch-cells", { changes: [] });
+  const outcomes = Promise.allSettled([cell, row, preview, mutation]);
+  const [cellRequest, rowRequest, previewRequest, mutationRequest] = posted;
+  assert.equal((await context.requestLargePreviews([2])).length, 0);
+  assert.equal(posted.length, 4, "an already pending preview must not be sent again");
+
+  replyCell(cellRequest, null, "cannot read cell");
+  worker.onmessage({ data: { type: "rows", token: rowRequest.token, rows: [{ rowIndex: 1, row: ["one"] }] } });
+  worker.onmessage({ data: { type: "previews", token: previewRequest.token, rows: [{ rowIndex: 2, row: ["two"] }] } });
+  worker.onmessage({ data: { type: "patched", token: mutationRequest.token } });
+
+  const settled = await outcomes;
+  assert.deepEqual(settled.map(({ status }) => status), ["rejected", "fulfilled", "fulfilled", "fulfilled"]);
+  assert.match(settled[0].reason.message, /cannot read cell/);
+  assert.equal(context.els.leftStatus.textContent, undefined);
+  assert.equal(state.largeData.pendingPreviewRows.size, 0);
+  const retry = context.requestLargeCell(0, 0);
+  replyCell(posted.at(-1), "zero");
+  assert.equal((await retry).value, "zero");
+});
 
 test("restoring a draft in large-file mode reads the real original before writing an uncached row", async () => {
   const { context, state, posted, calls, replyCell } = createLargeDataApp();
@@ -160,7 +188,7 @@ test("large-file paste reads exact originals before writing and undo restores un
   state.largeData.previewCache.set(1, { row: ["id", original.slice(0, 500)], lengths: [2, original.length] });
   assert.equal(context.pasteClipboardTextIntoSelection("x\ny"), true);
   for (const value of ["1", original]) {
-    const request = posted.find((message) => state.largeData.pendingCells.has(message.token));
+    const request = posted.find((message) => message.kind === "get-cell" && state.largeData.pendingRequests.has(message.token));
     if (request) replyCell(request, value);
     await settleReads();
   }

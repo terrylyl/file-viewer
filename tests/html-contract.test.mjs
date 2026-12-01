@@ -780,10 +780,7 @@ test("visible cell rendering uses a bounded cache", () => {
   assert.match(html, /appendCachedCellRender\(container,\s*options\.cacheKey,\s*meta\)/, "cell renderer should use cached nodes");
 });
 
-test("large-file viewport previews are deduplicated and repaint rows only", () => {
-  assert.match(html, /pendingPreviewRows:\s*new Set\(\)/, "missing in-flight preview row tracking");
-  assert.match(html, /!state\.largeData\.pendingPreviewRows\.has\(rowIndex\)/, "duplicate preview rows should be skipped");
-  assert.match(html, /pending\?\.indices\.forEach\(\(rowIndex\)\s*=>\s*state\.largeData\.pendingPreviewRows\.delete\(rowIndex\)\)/, "completed preview rows should leave the pending set");
+test("large-file viewport previews repaint rows only", () => {
   assert.match(html, /requestLargePreviews\(rowIndices\)\.then\(\(rows\)\s*=>\s*\{[\s\S]*?renderRowsOnly\(\)/, "preview completion should repaint rows without rebuilding the header");
 });
 

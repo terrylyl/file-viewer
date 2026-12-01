@@ -2177,8 +2177,8 @@ async function forEachIndexedRow(callback, token = null, scope = "query") {
     const rows = await readIndexedRows(null, [batch]);
     for (const item of rows) await callback(item.row, item.rowIndex);
     processed += batch.rows.length;
-    if (token != null) {
-      self.postMessage({ type: "operation-progress", token, progress: processed / Math.max(1, rowCount), stage: `扫描长文本 · ${processed.toLocaleString()} / ${rowCount.toLocaleString()} 行` });
+    if (token != null && scope === "query") {
+      self.postMessage({ type: "query-progress", token, progress: processed / Math.max(1, rowCount), stage: `扫描长文本 · ${processed.toLocaleString()} / ${rowCount.toLocaleString()} 行` });
     }
   }
   return true;
@@ -2377,7 +2377,7 @@ async function handleMessage(event) {
       self.postMessage({ type: `${message.kind}-error`, token: message.token, columnIndex: message.columnIndex, message: text });
       return;
     }
-    self.postMessage({ type: "error", token: message.token, message: text });
+    self.postMessage({ type: message.kind === "query" ? "query-error" : "error", token: message.token, message: text });
   }
 }
 

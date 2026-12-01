@@ -142,6 +142,19 @@ test("indexed and in-memory queries agree on filtering, matching, sorting and wi
   assert.equal(file.sliceRanges.length, readCount);
 });
 
+test("indexed worker distinguishes read errors from query errors for the same token", async () => {
+  const { context, messages } = loadLargeWorker();
+  const file = createChunkedFile("id,note\n1,target\n2,other", [5]);
+  await context.self.onmessage({ data: { kind: "load-large-file", file, fileKind: "CSV", encoding: "auto" } });
+  file.slice = () => { throw new Error("source unavailable"); };
+  await context.self.onmessage({ data: { kind: "get-cell", token: 1, rowIndex: 0, columnIndex: 1 } });
+  await context.self.onmessage({ data: { kind: "query", token: 1, request: { query: "target" } } });
+  assert.deepEqual(plain(messages.slice(-2)), [
+    { type: "error", token: 1, message: "source unavailable" },
+    { type: "query-error", token: 1, message: "source unavailable" },
+  ]);
+});
+
 test("large data worker uses the tolerant CSV parser across stream chunk boundaries", async () => {
   const { context, messages } = loadLargeWorker();
   const text = [

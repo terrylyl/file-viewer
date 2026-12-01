@@ -75,21 +75,36 @@ function canRunLargeExpensiveOperation() {
   return !isLargeDataMode() || Number(state.file?.size || 0) <= LARGE_EXPENSIVE_OPERATION_MAX_BYTES;
 }
 
+function requestLargeData(kind, payload) {
+  const data = state.largeData;
+  const token = ++data.nextRequestToken;
+  return new Promise((resolve, reject) => {
+    data.pendingRequests.set(token, { resolve, reject });
+    try {
+      state.largeDataWorker.postMessage({ kind, token, ...payload });
+    } catch (error) {
+      data.pendingRequests.delete(token);
+      reject(error);
+    }
+  });
+}
+
 function requestLargePreviews(rowIndices) {
   if (!isLargeDataMode()) return Promise.resolve([]);
+  const data = state.largeData;
   const indices = [...new Set(rowIndices || [])].filter((rowIndex) =>
     Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length &&
-      !state.largeData.previewCache.has(rowIndex) && !state.largeData.rowCache.has(rowIndex) &&
-      !state.largeData.pendingPreviewRows.has(rowIndex),
+      !data.previewCache.has(rowIndex) && !data.rowCache.has(rowIndex) &&
+      !data.pendingPreviewRows.has(rowIndex),
   );
   if (!indices.length) return Promise.resolve([]);
-  const token = state.largeData.nextPreviewToken + 1;
-  state.largeData.nextPreviewToken = token;
-  indices.forEach((rowIndex) => state.largeData.pendingPreviewRows.add(rowIndex));
-  return new Promise((resolve, reject) => {
-    state.largeData.pendingPreviews.set(token, { resolve, reject, indices });
-    state.largeDataWorker.postMessage({ kind: "get-previews", token, indices, previewChars: PREVIEW_LIMIT });
-  });
+  indices.forEach((rowIndex) => data.pendingPreviewRows.add(rowIndex));
+  return requestLargeData("get-previews", { indices, previewChars: PREVIEW_LIMIT })
+    .then(({ rows }) => {
+      if (data === state.largeData) rows.forEach(cacheLargePreview);
+      return rows;
+    })
+    .finally(() => indices.forEach((rowIndex) => data.pendingPreviewRows.delete(rowIndex)));
 }
 
 function prefetchLargePreviews(rowIndices) {
@@ -104,18 +119,19 @@ function prefetchLargePreviews(rowIndices) {
 
 function requestLargeCell(rowIndex, columnIndex) {
   if (!isLargeDataMode()) return Promise.resolve(null);
+  const data = state.largeData;
   const key = getCellKey(rowIndex, columnIndex);
   const cachedValue = getDataCellValue(rowIndex, columnIndex);
   if (cachedValue !== undefined) return Promise.resolve({ rowIndex, columnIndex, value: cachedValue });
-  const pending = state.largeData.pendingCellKeys.get(key);
+  const pending = data.pendingCellKeys.get(key);
   if (pending) return pending;
-  const token = state.largeData.nextCellToken + 1;
-  state.largeData.nextCellToken = token;
-  const promise = new Promise((resolve, reject) => {
-    state.largeData.pendingCells.set(token, { resolve, reject, key });
-    state.largeDataWorker.postMessage({ kind: "get-cell", token, rowIndex, columnIndex });
-  });
-  state.largeData.pendingCellKeys.set(key, promise);
+  const promise = requestLargeData("get-cell", { rowIndex, columnIndex })
+    .then(({ cell }) => {
+      if (cell && data === state.largeData) cacheLargeCell(cell);
+      return cell;
+    })
+    .finally(() => data.pendingCellKeys.delete(key));
+  data.pendingCellKeys.set(key, promise);
   return promise;
 }
 
@@ -132,15 +148,16 @@ function prefetchLargeCell(rowIndex, columnIndex, options = {}) {
 
 function requestLargeRows(rowIndices, options = {}) {
   if (!isLargeDataMode()) return Promise.resolve((rowIndices || []).map((rowIndex) => getDataRow(rowIndex)));
+  const data = state.largeData;
   const indices = [...new Set(rowIndices || [])].filter((rowIndex) =>
     Number.isInteger(rowIndex) && rowIndex >= 0 && rowIndex < state.rows.length,
   );
   if (!indices.length) return Promise.resolve([]);
-  const token = state.largeData.nextRowToken + 1;
-  state.largeData.nextRowToken = token;
-  return new Promise((resolve, reject) => {
-    state.largeData.pendingRows.set(token, { resolve, reject, cache: options.cache === true });
-    state.largeDataWorker.postMessage({ kind: "get-rows", token, indices });
+  return requestLargeData("get-rows", { indices }).then(({ rows }) => {
+    if (options.cache === true && data === state.largeData) {
+      rows.forEach(({ rowIndex, row }) => cacheLargeFullRow(rowIndex, row));
+    }
+    return rows;
   });
 }
 
@@ -166,24 +183,18 @@ async function getLargeDataRows(rowIndices) {
 function initializeLargeDataWorker(worker, result) {
   terminateQueryWorker();
   state.largeDataWorker = worker;
-  state.largeData = {
+  const data = state.largeData = {
     rowCache: new Map(),
     rowCacheBytes: 0,
     previewCache: new Map(),
     previewCacheBytes: 0,
     cellCache: new Map(),
     cellCacheBytes: 0,
-    pendingRows: new Map(),
-    pendingPreviews: new Map(),
+    pendingRequests: new Map(),
     pendingPreviewRows: new Set(),
-    pendingCells: new Map(),
     pendingCellKeys: new Map(),
     editedValues: new Map(),
-    nextRowToken: 0,
-    nextPreviewToken: 0,
-    nextCellToken: 0,
-    nextQueryToken: 0,
-    pendingMutations: new Map(),
+    nextRequestToken: 0,
   };
   state.rows = createLargeRows(result.rowCount || 0);
   state.rowChunks = [];
@@ -194,31 +205,8 @@ function initializeLargeDataWorker(worker, result) {
       setProgress(message.progress, message.stage);
       return;
     }
-    if (message.type === "operation-progress") {
+    if (message.type === "query-progress") {
       if (message.token === state.queryToken) setProgress(message.progress, message.stage);
-      return;
-    }
-    if (message.type === "rows") {
-      const pending = state.largeData.pendingRows.get(message.token);
-      state.largeData.pendingRows.delete(message.token);
-      if (pending?.cache) (message.rows || []).forEach(({ rowIndex, row }) => cacheLargeFullRow(rowIndex, row));
-      if (pending) pending.resolve(message.rows || []);
-      return;
-    }
-    if (message.type === "previews") {
-      const pending = state.largeData.pendingPreviews.get(message.token);
-      state.largeData.pendingPreviews.delete(message.token);
-      pending?.indices.forEach((rowIndex) => state.largeData.pendingPreviewRows.delete(rowIndex));
-      (message.rows || []).forEach(cacheLargePreview);
-      if (pending) pending.resolve(message.rows || []);
-      return;
-    }
-    if (message.type === "cell") {
-      const pending = state.largeData.pendingCells.get(message.token);
-      state.largeData.pendingCells.delete(message.token);
-      if (pending?.key) state.largeData.pendingCellKeys.delete(pending.key);
-      if (message.cell) cacheLargeCell(message.cell);
-      if (pending) pending.resolve(message.cell || null);
       return;
     }
     if (message.type === "query-complete") {
@@ -226,44 +214,22 @@ function initializeLargeDataWorker(worker, result) {
       applyQueryResult(message.result || { viewIndices: [], matchedRows: [] });
       return;
     }
-    if (applyColumnValueReply(message) || applyColumnProfileReply(message)) return;
-    if (message.type === "patched" || message.type === "columns-transformed") {
-      const pending = state.largeData.pendingMutations.get(message.token);
-      state.largeData.pendingMutations.delete(message.token);
-      if (pending) pending.resolve();
+    if (message.type === "query-error") {
+      if (message.token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message.message}`;
       return;
     }
-    if (message.type === "error") {
-      const rowPending = state.largeData.pendingRows.get(message.token);
-      state.largeData.pendingRows.delete(message.token);
-      if (rowPending) rowPending.reject(new Error(message.message));
-      const previewPending = state.largeData.pendingPreviews.get(message.token);
-      state.largeData.pendingPreviews.delete(message.token);
-      previewPending?.indices.forEach((rowIndex) => state.largeData.pendingPreviewRows.delete(rowIndex));
-      if (previewPending) previewPending.reject(new Error(message.message));
-      const cellPending = state.largeData.pendingCells.get(message.token);
-      state.largeData.pendingCells.delete(message.token);
-      if (cellPending?.key) state.largeData.pendingCellKeys.delete(cellPending.key);
-      if (cellPending) cellPending.reject(new Error(message.message));
-      const mutationPending = state.largeData.pendingMutations.get(message.token);
-      state.largeData.pendingMutations.delete(message.token);
-      if (mutationPending) mutationPending.reject(new Error(message.message));
-      if (message.token === state.queryToken) els.leftStatus.textContent = `大文件计算失败：${message.message}`;
-    }
+    if (applyColumnValueReply(message) || applyColumnProfileReply(message)) return;
+    const pending = data.pendingRequests.get(message.token);
+    if (!pending) return;
+    data.pendingRequests.delete(message.token);
+    if (message.type === "error") pending.reject(new Error(message.message));
+    else pending.resolve(message);
   };
   const handleLargeWorkerFailure = (message) => {
     if (worker !== state.largeDataWorker || !state.largeData) return;
     const error = new Error(message);
-    for (const pending of state.largeData.pendingRows.values()) pending.reject(error);
-    for (const pending of state.largeData.pendingPreviews.values()) pending.reject(error);
-    for (const pending of state.largeData.pendingCells.values()) pending.reject(error);
-    for (const pending of state.largeData.pendingMutations.values()) pending.reject(error);
-    state.largeData.pendingRows.clear();
-    state.largeData.pendingPreviews.clear();
-    state.largeData.pendingPreviewRows.clear();
-    state.largeData.pendingCells.clear();
-    state.largeData.pendingCellKeys.clear();
-    state.largeData.pendingMutations.clear();
+    for (const pending of data.pendingRequests.values()) pending.reject(error);
+    data.pendingRequests.clear();
     els.leftStatus.textContent = `大文件 Worker 已停止：${message}`;
   };
   worker.onerror = (event) => {
@@ -273,12 +239,6 @@ function initializeLargeDataWorker(worker, result) {
   worker.onmessageerror = () => handleLargeWorkerFailure("Worker 返回的数据无法读取");
 }
 
-function runLargeDataMutation(kind, payload) {
-  if (!isLargeDataMode()) return Promise.resolve();
-  const token = state.largeData.nextQueryToken + 1;
-  state.largeData.nextQueryToken = token;
-  return new Promise((resolve, reject) => {
-    state.largeData.pendingMutations.set(token, { resolve, reject });
-    state.largeDataWorker.postMessage({ kind, token, ...payload });
-  });
+async function runLargeDataMutation(kind, payload) {
+  if (isLargeDataMode()) await requestLargeData(kind, payload);
 }
