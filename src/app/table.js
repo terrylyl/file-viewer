@@ -111,9 +111,9 @@ function getTotalWidth() {
 
 function summarize(value) {
   const text = value == null ? "" : String(value);
-  if (text.length <= PREVIEW_LIMIT) return { text, isLong: false };
+  if (text.length <= CELL_PREVIEW_LIMIT) return { text, isLong: false };
   return {
-    text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, PREVIEW_LIMIT)}`,
+    text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, CELL_PREVIEW_LIMIT)}`,
     isLong: true,
   };
 }

@@ -9,10 +9,13 @@
 ```text
 src/styles.css
 src/shared/column-profile.js
+src/shared/cell-preview.js
+src/shared/custom-columns.js
 src/shared/filters.js
 src/shared/issues.js
 src/shared/csv-utils.js
 src/shared/excel-utils.js
+src/shared/export-split.js
 src/app/state.js
 src/app/row-store.js
 src/app/large-data.js

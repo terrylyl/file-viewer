@@ -31,7 +31,6 @@ async function runInMemoryPath(bytes) {
     fileSize: bytes.byteLength,
     fileLastModified: 0,
     encoding: "auto",
-    previewLimit: 500,
     longFieldThreshold: 50000,
     buffer: bytes.buffer,
   } });
@@ -78,7 +77,6 @@ async function runLargeFilePath(bytes, chunkSize) {
     file: createFileLike(bytes, chunkSize),
     fileKind: "CSV",
     encoding: "auto",
-    previewLimit: 500,
     longFieldThreshold: 50000,
   } });
   const loaded = messages.find((message) => message.type === "loaded");

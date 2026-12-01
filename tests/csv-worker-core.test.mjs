@@ -37,7 +37,7 @@ test("parseCsvText handles quoted commas and quoted newlines", () => {
   const core = loadWorkerCore();
   const parsed = core.parseCsvText(
     'name,notes\n"Alice","hello, world"\n"Bob","line 1\nline 2"',
-    { delimiter: ",", previewLimit: 300 },
+    { delimiter: "," },
   );
 
   assert.equal(JSON.stringify(parsed.headers), JSON.stringify(["name", "notes"]));
@@ -90,7 +90,7 @@ test("complex 10-by-5 CSV fixture preserves every logical record and column", ()
     new URL("./fixtures/complex-csv-boundaries-10x5.csv", import.meta.url),
     "utf8",
   );
-  const parsed = core.parseCsvText(input, { delimiter: ",", previewLimit: 300 });
+  const parsed = core.parseCsvText(input, { delimiter: "," });
 
   assert.equal(parsed.rows.length, 10);
   assert.equal(parsed.headers.length, 5);
@@ -139,7 +139,7 @@ test("parseCsvText repairs unescaped formula delimiters without adding columns",
   const core = loadWorkerCore();
   const parsed = core.parseCsvText(
     "id,formula,result\n1,=IF(A1 > 0, B1, C1),ok\n2,=ROUND(SUM(A2, B2), 2),done",
-    { delimiter: ",", previewLimit: 300 },
+    { delimiter: "," },
   );
 
   assert.equal(JSON.stringify(parsed.headers), JSON.stringify(["id", "formula", "result"]));
@@ -155,7 +155,7 @@ test("parseCsvText handles more rows than the JavaScript argument limit", () => 
   const rowCount = 200_000;
   const text = `id\n${Array.from({ length: rowCount }, (_, index) => String(index + 1)).join("\n")}`;
 
-  const parsed = core.parseCsvText(text, { delimiter: ",", previewLimit: 100 });
+  const parsed = core.parseCsvText(text, { delimiter: "," });
 
   assert.equal(parsed.rows.length, rowCount);
   assert.equal(parsed.rows[0][0], "1");
@@ -168,7 +168,7 @@ test("parseCsvText reports inconsistent rows and long fields", () => {
   const core = loadWorkerCore();
   const parsed = core.parseCsvText(
     `a,b,c\n1,2,3\n4,5\n6,${"x".repeat(520)},8`,
-    { delimiter: ",", previewLimit: 300, longFieldThreshold: 500 },
+    { delimiter: ",", longFieldThreshold: 500 },
   );
 
   assert.equal(parsed.issues.inconsistentRows.length, 1);
@@ -182,7 +182,6 @@ test("parseCsvText reports duplicate source column names", () => {
   const core = loadWorkerCore();
   const parsed = core.parseCsvText("id,name,name\n1,Alice,QA\n2,Bob,Dev", {
     delimiter: ",",
-    previewLimit: 500,
   });
 
   assert.equal(parsed.issues.duplicateColumns.length, 1);

@@ -64,8 +64,7 @@ function syncLargePreviewAfterCellChange(rowIndex, columnIndex, value) {
   state.largeData.editedValues.set(getCellKey(rowIndex, columnIndex), String(value ?? ""));
   const preview = state.largeData.previewCache.get(rowIndex);
   if (preview) {
-    // 多留一个字符，summarize() 才能识别出编辑后的长文本同样是被截断显示的
-    preview.row[columnIndex] = String(value ?? "").slice(0, PREVIEW_LIMIT + 1);
+    preview.row[columnIndex] = String(value ?? "").slice(0, CELL_PREVIEW_SAMPLE_CHARS);
     preview.lengths[columnIndex] = String(value ?? "").length;
   }
   cacheLargeCell({ rowIndex, columnIndex, value });
@@ -99,7 +98,7 @@ function requestLargePreviews(rowIndices) {
   );
   if (!indices.length) return Promise.resolve([]);
   indices.forEach((rowIndex) => data.pendingPreviewRows.add(rowIndex));
-  return requestLargeData("get-previews", { indices, previewChars: PREVIEW_LIMIT })
+  return requestLargeData("get-previews", { indices })
     .then(({ rows }) => {
       if (data === state.largeData) rows.forEach(cacheLargePreview);
       return rows;

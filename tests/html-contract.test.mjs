@@ -1190,7 +1190,6 @@ test("column overview uses a full-width toolbar row", () => {
 });
 
 test("large text thresholds match current product requirements", () => {
-  assert.match(html, /const PREVIEW_LIMIT = 500;/, "cell preview threshold should be 500 chars");
   assert.match(html, /const DETAIL_CHUNK = 100000;/, "detail chunk should be 100000 chars");
 });
 

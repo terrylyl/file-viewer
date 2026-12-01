@@ -25,7 +25,6 @@ function createLargeDataApp() {
     terminate() { this.terminated = true; },
   };
   const context = {
-    PREVIEW_LIMIT: 500,
     LARGE_CELL_CACHE_MAX_BYTES: 1024 * 1024,
     LARGE_PREVIEW_CACHE_MAX_BYTES: 1024 * 1024,
     MAX_EDIT_HISTORY: 1000,
@@ -73,6 +72,7 @@ function createLargeDataApp() {
   vm.createContext(context);
   vm.runInContext([
     extractFunctions("../src/app/state.js", ["beginLoad", "isCurrentLoad"]),
+    readFileSync(new URL("../src/shared/cell-preview.js", import.meta.url), "utf8"),
     ...["row-store", "large-data", "table", "editing", "recovery-draft", "clipboard", "filtering"].map((name) =>
       readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),
   ].join("\n\n"), context);
@@ -149,6 +149,17 @@ test("ordinary custom columns materialize values and preserve copied Excel metad
   assert.notEqual(state.cellMeta.get("0:2"), state.cellMeta.get("0:1"));
   state.rows[0][1] = "edited";
   assert.equal(state.rows[0][2], "first");
+});
+
+test("the grid identifies both indexed and edited preview samples as truncated", () => {
+  const { context, state } = createLargeDataApp();
+  const exact = "x".repeat(500);
+  assert.equal(context.summarize(exact).isLong, false);
+  state.largeData.previewCache.set(0, { row: ["1", "old"], lengths: [1, 3] });
+  context.syncLargePreviewAfterCellChange(0, 1, exact + "extra");
+  const sample = state.largeData.previewCache.get(0).row[1];
+  assert.equal(sample.length, 501);
+  assert.equal(context.summarize(sample).isLong, true);
 });
 
 test("starting another load terminates the indexed session and settles its outstanding requests", async () => {

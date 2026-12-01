@@ -178,7 +178,7 @@ test("indexed derived columns share exact values and bounded previews through ne
   const preview = messages.at(-1).rows[0];
   assert.equal(preview.row[2], exact[2].slice(0, preview.row[2].length));
   assert.equal(preview.row[5], exact[5].slice(0, preview.row[5].length));
-  assert.ok(preview.row[5].length > 500 && preview.row[5].length < exact[5].length);
+  assert.equal(preview.row[5].length, 501);
   assert.equal(preview.lengths[5], preview.row[5].length);
 
   await context.self.onmessage({ data: {
@@ -641,7 +641,7 @@ test("large data worker returns bounded previews and an exact full cell", async 
 
   await context.self.onmessage({ data: { kind: "get-previews", token: 1, indices: [0] } });
   const preview = messages.find((message) => message.type === "previews").rows[0];
-  // 比 PREVIEW_LIMIT 多一个字符，主线程 summarize() 才能识别出这个 cell 被截断了
+  // 比 CELL_PREVIEW_LIMIT 多一个字符，主线程 summarize() 才能识别出这个 cell 被截断了
   assert.equal(preview.row[1].length, 501);
   assert.equal(preview.row[1], fullValue.slice(0, 501));
 

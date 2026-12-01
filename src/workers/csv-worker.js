@@ -1,5 +1,3 @@
-const DEFAULT_PREVIEW_LIMIT = 500;
-
 function getMaxRecordColumns(records, minimumColumns = 0) {
   let maxColumns = minimumColumns;
   for (const row of records) {
@@ -197,7 +195,6 @@ function repairAnomalousRecords(text, delimiter, initialEntries, expectedColumns
 
 function parseCsvText(text, options = {}) {
   const delimiter = options.delimiter || detectCsvDelimiter(text);
-  const previewLimit = options.previewLimit || DEFAULT_PREVIEW_LIMIT;
   const longFieldThreshold = options.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   // 先按严格 RFC4180 解析一遍。合法 CSV 到这里就已经是正确结果，宽容解析
   // 只在后面对"列数对不上"的记录出手，因此不可能把一份本来正确的文件改坏。
@@ -372,7 +369,6 @@ function parseCsvText(text, options = {}) {
       rowCount: rows.length,
       columnCount: headers.length,
       delimiter,
-      previewLimit,
       longFieldThreshold,
     },
   };
@@ -552,7 +548,6 @@ self.onmessage = (event) => {
       delimiter,
       strict: Boolean(message.strict),
       headerIndex: message.headerRow > 0 ? message.headerRow - 1 : -1,
-      previewLimit: message.previewLimit || DEFAULT_PREVIEW_LIMIT,
       longFieldThreshold: message.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD,
       onProgress(progress) {
         self.postMessage({

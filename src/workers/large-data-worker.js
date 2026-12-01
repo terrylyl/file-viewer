@@ -1,7 +1,4 @@
 const INDEX_PREVIEW_SOURCE_BYTES = 4096;
-const INDEX_PREVIEW_CHARS = 500;
-// 多返回一个字符，主线程的 summarize() 才能区分"正好 500 字符"和"被截断了"。
-const INDEX_PREVIEW_SLICE_CHARS = INDEX_PREVIEW_CHARS + 1;
 // 一整行小于这个字节数时整行读一次，避免逐 cell slice；超过的行按 cell 限量读。
 const INDEX_PREVIEW_ROW_INLINE_MAX_BYTES = 64 * 1024;
 const INDEX_PREVIEW_READ_CONCURRENCY = 16;
@@ -2083,8 +2080,8 @@ async function getRowPreviews(indices) {
       { length: sourceColumnCount },
       (_, columnIndex) => getCellByteLengthForRow(rowIndex, columnIndex),
     );
-    const truncated = sourceRow.map((value) => String(value ?? "").slice(0, INDEX_PREVIEW_SLICE_CHARS));
-    const row = materializeIndexedRow(rowIndex, truncated, INDEX_PREVIEW_SLICE_CHARS);
+    const truncated = sourceRow.map((value) => String(value ?? "").slice(0, CELL_PREVIEW_SAMPLE_CHARS));
+    const row = materializeIndexedRow(rowIndex, truncated, CELL_PREVIEW_SAMPLE_CHARS);
     return {
       rowIndex,
       row,

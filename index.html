@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-O/kZas0+Nu0nGcKc3z8gZHBklSQ8pi5+AlAotIwj4Tk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-9DGm2uZB3PAtv3y8fkWQIbaHqwZZFjfl49GWYkAynfA='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -4822,8 +4822,6 @@ function findCsvDelimiterAlternative(text, chosen, options = {}) {
   return best;
 }
 
-const DEFAULT_PREVIEW_LIMIT = 500;
-
 function getMaxRecordColumns(records, minimumColumns = 0) {
   let maxColumns = minimumColumns;
   for (const row of records) {
@@ -5021,7 +5019,6 @@ function repairAnomalousRecords(text, delimiter, initialEntries, expectedColumns
 
 function parseCsvText(text, options = {}) {
   const delimiter = options.delimiter || detectCsvDelimiter(text);
-  const previewLimit = options.previewLimit || DEFAULT_PREVIEW_LIMIT;
   const longFieldThreshold = options.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD;
   // 先按严格 RFC4180 解析一遍。合法 CSV 到这里就已经是正确结果，宽容解析
   // 只在后面对"列数对不上"的记录出手，因此不可能把一份本来正确的文件改坏。
@@ -5196,7 +5193,6 @@ function parseCsvText(text, options = {}) {
       rowCount: rows.length,
       columnCount: headers.length,
       delimiter,
-      previewLimit,
       longFieldThreshold,
     },
   };
@@ -5376,7 +5372,6 @@ self.onmessage = (event) => {
       delimiter,
       strict: Boolean(message.strict),
       headerIndex: message.headerRow > 0 ? message.headerRow - 1 : -1,
-      previewLimit: message.previewLimit || DEFAULT_PREVIEW_LIMIT,
       longFieldThreshold: message.longFieldThreshold || DEFAULT_ISSUE_LONG_FIELD_THRESHOLD,
       onProgress(progress) {
         self.postMessage({
@@ -7326,10 +7321,11 @@ function evaluateCustomColumn(definition, rowIndex, getValue) {
   return "";
 }
 
+const CELL_PREVIEW_LIMIT = 500;
+// 索引 Worker 多返回一个字符，让网格区分恰好到达上限和已被截断的文本。
+const CELL_PREVIEW_SAMPLE_CHARS = CELL_PREVIEW_LIMIT + 1;
+
 const INDEX_PREVIEW_SOURCE_BYTES = 4096;
-const INDEX_PREVIEW_CHARS = 500;
-// 多返回一个字符，主线程的 summarize() 才能区分"正好 500 字符"和"被截断了"。
-const INDEX_PREVIEW_SLICE_CHARS = INDEX_PREVIEW_CHARS + 1;
 // 一整行小于这个字节数时整行读一次，避免逐 cell slice；超过的行按 cell 限量读。
 const INDEX_PREVIEW_ROW_INLINE_MAX_BYTES = 64 * 1024;
 const INDEX_PREVIEW_READ_CONCURRENCY = 16;
@@ -9411,8 +9407,8 @@ async function getRowPreviews(indices) {
       { length: sourceColumnCount },
       (_, columnIndex) => getCellByteLengthForRow(rowIndex, columnIndex),
     );
-    const truncated = sourceRow.map((value) => String(value ?? "").slice(0, INDEX_PREVIEW_SLICE_CHARS));
-    const row = materializeIndexedRow(rowIndex, truncated, INDEX_PREVIEW_SLICE_CHARS);
+    const truncated = sourceRow.map((value) => String(value ?? "").slice(0, CELL_PREVIEW_SAMPLE_CHARS));
+    const row = materializeIndexedRow(rowIndex, truncated, CELL_PREVIEW_SAMPLE_CHARS);
     return {
       rowIndex,
       row,
@@ -11829,7 +11825,10 @@ self.onmessage = (event) => {
         return "";
       }
 
-      const PREVIEW_LIMIT = 500;
+      const CELL_PREVIEW_LIMIT = 500;
+      // 索引 Worker 多返回一个字符，让网格区分恰好到达上限和已被截断的文本。
+      const CELL_PREVIEW_SAMPLE_CHARS = CELL_PREVIEW_LIMIT + 1;
+
       const DETAIL_CHUNK = 100000;
       const MODAL_CHUNK = 100000;
       const EXCEL_SAFE_READ_MAX_BYTES = 80 * 1024 * 1024;
@@ -12423,8 +12422,7 @@ self.onmessage = (event) => {
         state.largeData.editedValues.set(getCellKey(rowIndex, columnIndex), String(value ?? ""));
         const preview = state.largeData.previewCache.get(rowIndex);
         if (preview) {
-          // 多留一个字符，summarize() 才能识别出编辑后的长文本同样是被截断显示的
-          preview.row[columnIndex] = String(value ?? "").slice(0, PREVIEW_LIMIT + 1);
+          preview.row[columnIndex] = String(value ?? "").slice(0, CELL_PREVIEW_SAMPLE_CHARS);
           preview.lengths[columnIndex] = String(value ?? "").length;
         }
         cacheLargeCell({ rowIndex, columnIndex, value });
@@ -12458,7 +12456,7 @@ self.onmessage = (event) => {
         );
         if (!indices.length) return Promise.resolve([]);
         indices.forEach((rowIndex) => data.pendingPreviewRows.add(rowIndex));
-        return requestLargeData("get-previews", { indices, previewChars: PREVIEW_LIMIT })
+        return requestLargeData("get-previews", { indices })
           .then(({ rows }) => {
             if (data === state.largeData) rows.forEach(cacheLargePreview);
             return rows;
@@ -14483,9 +14481,9 @@ self.onmessage = (event) => {
 
       function summarize(value) {
         const text = value == null ? "" : String(value);
-        if (text.length <= PREVIEW_LIMIT) return { text, isLong: false };
+        if (text.length <= CELL_PREVIEW_LIMIT) return { text, isLong: false };
         return {
-          text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, PREVIEW_LIMIT)}`,
+          text: `文本过长，已截断显示，点击查看全文 · ${text.slice(0, CELL_PREVIEW_LIMIT)}`,
           isLong: true,
         };
       }
