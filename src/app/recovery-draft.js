@@ -91,57 +91,37 @@ function openRecoveryDraftDatabase() {
   });
 }
 
-async function readRecoveryDraftFromIndexedDb(key) {
+async function accessRecoveryDraftStore(mode, useStore) {
   const database = await openRecoveryDraftDatabase();
   if (!database) return null;
   try {
     return await new Promise((resolve, reject) => {
-      const request = database.transaction(RECOVERY_DRAFT_STORE, "readonly").objectStore(RECOVERY_DRAFT_STORE).get(key);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error || new Error("无法读取本地恢复草稿"));
+      const transaction = database.transaction(RECOVERY_DRAFT_STORE, mode);
+      const request = useStore(transaction.objectStore(RECOVERY_DRAFT_STORE));
+      transaction.oncomplete = () => resolve(request.result ?? null);
+      transaction.onabort = () => reject(transaction.error || request.error || new Error("本地恢复草稿事务已中止"));
     });
   } finally {
     database.close();
   }
 }
 
-async function writeRecoveryDraftToIndexedDb(draft) {
-  const database = await openRecoveryDraftDatabase();
-  if (!database) return;
-  try {
-    await new Promise((resolve, reject) => {
-      const request = database.transaction(RECOVERY_DRAFT_STORE, "readwrite").objectStore(RECOVERY_DRAFT_STORE).put(draft);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error || new Error("无法保存本地恢复草稿"));
-    });
-  } finally {
-    database.close();
-  }
-}
+// 打开数据库是异步的。写入与删除按提交顺序执行，等待事务提交后才开始下一项。
+let recoveryDraftWrites = Promise.resolve();
 
-async function deleteRecoveryDraftFromIndexedDb(key) {
-  const database = await openRecoveryDraftDatabase();
-  if (!database) return;
-  try {
-    await new Promise((resolve, reject) => {
-      const request = database.transaction(RECOVERY_DRAFT_STORE, "readwrite").objectStore(RECOVERY_DRAFT_STORE).delete(key);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error || new Error("无法删除本地恢复草稿"));
-    });
-  } finally {
-    database.close();
-  }
+function queueRecoveryDraftWrite(write) {
+  recoveryDraftWrites = recoveryDraftWrites.then(() => accessRecoveryDraftStore("readwrite", write)).catch(() => {});
 }
 
 function persistRecoveryDraft(draft) {
   writeRecoveryDraftToSession(draft);
-  writeRecoveryDraftToIndexedDb(draft).catch(() => {});
+  queueRecoveryDraftWrite((store) => store.put(draft));
 }
 
 function clearRecoveryDraft(key = state.datasetRecoveryKey) {
   if (!key) return;
   clearRecoveryDraftFromSession(key);
-  deleteRecoveryDraftFromIndexedDb(key).catch(() => {});
+  queueRecoveryDraftWrite((store) => store.delete(key));
 }
 
 function handleBeforeUnload(event) {
@@ -193,15 +173,16 @@ async function checkForRecoveryDraft() {
   if (!key || hasWorkspaceRecoveryChanges()) return;
   const token = state.recoveryDraftCheckToken + 1;
   state.recoveryDraftCheckToken = token;
-  const sessionDraft = readRecoveryDraftFromSession(key);
+  const pendingWrites = recoveryDraftWrites;
   let indexedDraft = null;
   try {
-    indexedDraft = await readRecoveryDraftFromIndexedDb(key);
+    await pendingWrites;
+    indexedDraft = await accessRecoveryDraftStore("readonly", (store) => store.get(key));
   } catch {
     // Session storage still provides same-tab recovery when IndexedDB is unavailable.
   }
-  if (token !== state.recoveryDraftCheckToken || key !== state.datasetRecoveryKey) return;
-  const draft = [sessionDraft, indexedDraft]
+  if (token !== state.recoveryDraftCheckToken || key !== state.datasetRecoveryKey || hasWorkspaceRecoveryChanges()) return;
+  const draft = [readRecoveryDraftFromSession(key), pendingWrites === recoveryDraftWrites ? indexedDraft : null]
     .filter((item) => item?.key === key && Array.isArray(item.changes) && item.changes.length)
     .sort((left, right) => Number(right.savedAt || 0) - Number(left.savedAt || 0))[0];
   if (!draft) return;

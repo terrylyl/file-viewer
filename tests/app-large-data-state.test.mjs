@@ -31,6 +31,8 @@ function createLargeDataApp({ realEditRefresh = false } = {}) {
     LARGE_EXPENSIVE_OPERATION_MAX_BYTES: Infinity,
     MAX_EDIT_HISTORY: 1000,
     RECOVERY_DRAFT_SESSION_PREFIX: "draft:",
+    RECOVERY_DRAFT_DATABASE: "draft-database",
+    RECOVERY_DRAFT_STORE: "draft-store",
     RECOVERY_DRAFT_SAVE_DELAY: 300,
     window: {
       setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; },
@@ -331,6 +333,41 @@ test("restoring a draft in large-file mode reads the real original before writin
 });
 
 const settleReads = () => new Promise((resolve) => setImmediate(resolve));
+
+test("draft writes and deletions wait for commit and continue after an aborted transaction", async () => {
+  const { context, storage } = createLargeDataApp();
+  const operations = [];
+  const database = {
+    transaction() {
+      const transaction = {
+        objectStore: () => ({
+          put(draft) { operations.push({ operation: "put", value: draft, transaction }); return {}; },
+          delete(key) { operations.push({ operation: "delete", value: key, transaction }); return {}; },
+        }),
+      };
+      return transaction;
+    },
+    close() {},
+  };
+  context.window.indexedDB = {
+    open() {
+      const request = { result: database };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  const draft = { key: "draft-key", version: 1, changes: [{ rowIndex: 0, columnIndex: 0, value: "draft" }] };
+  context.persistRecoveryDraft(draft);
+  context.clearRecoveryDraft(draft.key);
+  assert.equal(storage.has("draft:draft-key"), false);
+  await settleReads();
+  assert.deepEqual(operations.map(({ operation }) => operation), ["put"]);
+  operations[0].transaction.onabort();
+  await settleReads();
+  assert.deepEqual(operations.map(({ operation }) => operation), ["put", "delete"]);
+  operations[1].transaction.oncomplete();
+  await vm.runInContext("recoveryDraftWrites", context);
+});
 
 for (const failedRead of [0, 1]) {
   test(`draft restore keeps every saved edit when original read ${failedRead + 1} fails`, async () => {
