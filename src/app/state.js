@@ -379,19 +379,6 @@ function createExcelWorker() {
   return createInlineWorker("excel-worker-source");
 }
 
-function beginLoad() {
-  state.loadToken += 1;
-  if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
-  state.largeLoadWatchdog = 0;
-  if (state.loadingWorker) state.loadingWorker.terminate();
-  state.loadingWorker = null;
-  endLargeDataSession();
-  els.cancelLoadButton.hidden = true;
-  terminateQueryWorker();
-  resetXlsxConversionOffer();
-  return state.loadToken;
-}
-
 function isCurrentLoad(loadToken) {
   return loadToken === state.loadToken;
 }

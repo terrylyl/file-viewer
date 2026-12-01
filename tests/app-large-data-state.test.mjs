@@ -76,7 +76,8 @@ function createLargeDataApp() {
   };
   vm.createContext(context);
   vm.runInContext([
-    extractFunctions("../src/app/state.js", ["beginLoad", "isCurrentLoad"]),
+    extractFunctions("../src/app/state.js", ["isCurrentLoad"]),
+    extractFunctions("../src/app/dataset.js", ["beginLoad"]),
     readFileSync(new URL("../src/shared/cell-preview.js", import.meta.url), "utf8"),
     ...["row-store", "large-data", "visible-rows", "table", "editing", "recovery-draft", "clipboard", "filtering", "view-query", "profile"].map((name) =>
       readFileSync(new URL(`../src/app/${name}.js`, import.meta.url), "utf8")),

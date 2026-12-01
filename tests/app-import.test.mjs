@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const appSource = ["shared/issues", "app/state", "app/import"].map((name) =>
+const appSource = ["shared/issues", "app/state", "app/dataset", "app/import"].map((name) =>
   readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8"),
 ).join("\n\n");
 const settle = () => new Promise((resolve) => setImmediate(resolve));

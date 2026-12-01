@@ -81,9 +81,10 @@ function edgeKey({ from, to }) {
 const edges = analyze(readDiskSources());
 const upward = edges.filter(({ from, to }) => !belongsToApp(from) && belongsToApp(to));
 const entryImports = edges.filter(({ to }) => to === "src/app/main.js");
+const stateToApp = edges.filter(({ from, to }) => from === "src/app/state.js" && belongsToApp(to));
 const cyclic = edges.filter((edge) => edge.cyclic);
 if (mode === "--graph") {
-  console.log(JSON.stringify({ edges, sharedToApp: upward, entryImports, cyclicCount: cyclic.length }, null, 2));
+  console.log(JSON.stringify({ edges, sharedToApp: upward, entryImports, stateToApp, cyclicCount: cyclic.length }, null, 2));
 } else {
   const baseline = JSON.parse(readFileSync(new URL("app-cycle-baseline.json", import.meta.url), "utf8"));
   const baselineCycles = new Set(Object.entries(baseline).flatMap(([from, targets]) => targets.map((to) => edgeKey({ from, to }))));
@@ -98,7 +99,8 @@ if (mode === "--graph") {
     resolvedCyclicEdges: resolved,
     sharedToApp: upward,
     entryImports,
+    stateToApp,
   }, null, 2));
   if (added.length || resolved.length) process.exitCode = 1;
 }
-if (upward.length || entryImports.length) process.exitCode = 1;
+if (upward.length || entryImports.length || stateToApp.length) process.exitCode = 1;

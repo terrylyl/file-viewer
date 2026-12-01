@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-PXaFy1qDbizJyYcnv8pF4alLuZBk/E1Pj3CvLodP2S4='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-8mWtQKC0FsuGRImo6DYbNjaEwh5AjgvCZY15MIpR2wM='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -12211,19 +12211,6 @@ self.onmessage = (event) => {
         return createInlineWorker("excel-worker-source");
       }
 
-      function beginLoad() {
-        state.loadToken += 1;
-        if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
-        state.largeLoadWatchdog = 0;
-        if (state.loadingWorker) state.loadingWorker.terminate();
-        state.loadingWorker = null;
-        endLargeDataSession();
-        els.cancelLoadButton.hidden = true;
-        terminateQueryWorker();
-        resetXlsxConversionOffer();
-        return state.loadToken;
-      }
-
       function isCurrentLoad(loadToken) {
         return loadToken === state.loadToken;
       }
@@ -18065,6 +18052,19 @@ self.onmessage = (event) => {
       }
 
       let workspaceRevealTimer = 0;
+
+      function beginLoad() {
+        state.loadToken += 1;
+        if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
+        state.largeLoadWatchdog = 0;
+        if (state.loadingWorker) state.loadingWorker.terminate();
+        state.loadingWorker = null;
+        endLargeDataSession();
+        els.cancelLoadButton.hidden = true;
+        terminateQueryWorker();
+        resetXlsxConversionOffer();
+        return state.loadToken;
+      }
 
       function updateFileStats() {
         els.fileStats.innerHTML = "";

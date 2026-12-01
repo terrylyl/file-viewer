@@ -34,6 +34,7 @@
 - `scripts/build-single-html.mjs` 的 `scriptSources` 声明各运行目标的源码与顺序。`src/app/`、`src/shared/` 和 `src/workers/` 中的脚本片段禁止使用 `import` 或 `export`。新增片段时更新对应运行目标与相关行为测试。
 - 主线程的 `src/app/` 片段保持 `state.js` 最先、`main.js` 最后。事件绑定与启动逻辑放在 `main.js`。共享逻辑保持无副作用，避免依赖 DOM。
 - 其他片段不得引用 `main.js`。共享层不得引用主线程应用层。解除文件依赖循环时同步缩减架构基线。 [依赖审计](docs/single-html-build.md)
+- `state.js` 提供基础状态、DOM 引用和 Worker 构造，不调入应用工作流。加载世代的启动和旧资源关闭由 `dataset.js` 协调。
 - 列筛选菜单的活动列和搜索草稿由 `columnFilterMenu` 私有管理。外部调用方经其公开接口读取或操作菜单；筛选条件与缓存仍由应用状态管理。
 - 查询协调层统一发布结果给 `visibleRows`。渲染、选择、剪贴板和导出通过其只读接口获取可见顺序与行位置。
 - 数据导入统一通过 `setDataset(result)` 写入状态，视图重算统一走 `recomputeView()`。修改数据、渲染或异步查询时，按架构文档核对缓存失效和过期响应保护。 [架构说明](docs/architecture.md)

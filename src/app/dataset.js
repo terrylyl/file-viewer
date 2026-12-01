@@ -1,5 +1,18 @@
 let workspaceRevealTimer = 0;
 
+function beginLoad() {
+  state.loadToken += 1;
+  if (state.largeLoadWatchdog) window.clearInterval(state.largeLoadWatchdog);
+  state.largeLoadWatchdog = 0;
+  if (state.loadingWorker) state.loadingWorker.terminate();
+  state.loadingWorker = null;
+  endLargeDataSession();
+  els.cancelLoadButton.hidden = true;
+  terminateQueryWorker();
+  resetXlsxConversionOffer();
+  return state.loadToken;
+}
+
 function updateFileStats() {
   els.fileStats.innerHTML = "";
   if (!state.file) return;
