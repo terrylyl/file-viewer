@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-O/BKcJjEG5NRGk5ozQwf7lNvd8XyMdcPhh2sVZwp52c='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-16abvGoILTJdE5oloauguswFVK0Uk7MnsinVOAUHmhk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -4131,19 +4131,55 @@ function createCsvSpeculationLines(delimiterCode, skipMultibyte = false) {
 
 // `{` / `[` 只有后面真的跟着 JSON 才进入结构化模式，
 // 避免 `[TODO`、`{草稿` 这类普通文本吞掉整个文件。
-function isJsonStructureLead(open, next) {
-  if (open === "{") return next === '"' || next === "}";
+function isCsvJsonStructureLead(openCode, nextCode) {
+  if (openCode === 0x7b) return nextCode === 0x22 || nextCode === 0x7d;
   return (
-    next === '"' ||
-    next === "{" ||
-    next === "[" ||
-    next === "]" ||
-    next === "-" ||
-    next === "t" ||
-    next === "f" ||
-    next === "n" ||
-    (next >= "0" && next <= "9")
+    nextCode === 0x22 || nextCode === 0x7b || nextCode === 0x5b || nextCode === 0x5d ||
+    nextCode === 0x2d || nextCode === 0x74 || nextCode === 0x66 || nextCode === 0x6e ||
+    (nextCode >= 0x30 && nextCode <= 0x39)
   );
+}
+
+function canAcceptCsvJsonStructure(text, columnCount, allowUnescapedQuote) {
+  if (!columnCount) return false;
+  // 只有在同一引号字段的第一条物理行允许内部引号未双写。
+  if (allowUnescapedQuote) return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createCsvJsonNesting() {
+  const stack = [];
+  let inString = false;
+  let escaped = false;
+  return {
+    start(openCode) {
+      stack.length = 0;
+      stack.push(openCode);
+      inString = false;
+      escaped = false;
+    },
+    track(code) {
+      if (escaped) {
+        escaped = false;
+      } else if (inString) {
+        if (code === 0x5c) escaped = true;
+        else if (code === 0x22) inString = false;
+      } else if (code === 0x22) {
+        inString = true;
+      } else if (code === 0x7b || code === 0x5b) {
+        stack.push(code);
+      } else if (code === 0x7d || code === 0x5d) {
+        const open = stack.pop();
+        return !stack.length || (code === 0x7d ? open !== 0x7b : open !== 0x5b);
+      }
+      return false;
+    },
+  };
 }
 
 // options.strict：完全按 RFC4180 解析，不做 JSON、Markdown 围栏、反斜杠转义
@@ -4165,9 +4201,8 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   let skipLineFeed = false;
   let codeFence = false;
   let backtickRun = 0;
-  let structureStack = [];
-  let structureInString = false;
-  let structureEscaped = false;
+  let structureActive = false;
+  let structureNesting;
   let structurePendingOpen = "";
   let structurePendingQuote = false;
   let specMode = "";
@@ -4210,17 +4245,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   };
 
   const closeStructuredSpeculation = (records) => {
-    let validJson = false;
-    try {
-      JSON.parse(specBuffer);
-      validJson = true;
-    } catch (error) {
-      // 括号配平不代表内容就是 JSON；普通文本优先回到标准 CSV 规则。
-    }
-    // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
-    // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-    const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
-    if (!accept || !learnedColumns) {
+    if (!canAcceptCsvJsonStructure(specBuffer, learnedColumns, specInQuotes && speculationLines.isFirstLine)) {
       rollbackSpeculation(records);
       return;
     }
@@ -4237,9 +4262,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     endSpeculation();
     structurePendingOpen = "";
     structurePendingQuote = false;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     codeFence = false;
     backtickRun = 0;
     pendingQuote = false;
@@ -4273,9 +4296,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     skipLineFeed = false;
     codeFence = false;
     backtickRun = 0;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     structurePendingOpen = "";
     toleranceDisabled = false;
     endSpeculation();
@@ -4284,33 +4305,8 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   const appendStructuredCharacter = (ch, records) => {
     field += ch;
     started = true;
-    if (structureEscaped) {
-      structureEscaped = false;
-      return;
-    }
-    if (structureInString) {
-      if (ch === "\\") structureEscaped = true;
-      else if (ch === '"') structureInString = false;
-      return;
-    }
-    if (ch === '"') {
-      structureInString = true;
-      return;
-    }
-    if (ch === "{" || ch === "[") {
-      structureStack.push(ch);
-      return;
-    }
-    const open = structureStack.at(-1);
-    if ((ch === "}" && open === "{") || (ch === "]" && open === "[")) {
-      structureStack.pop();
-      if (!structureStack.length) closeStructuredSpeculation(records);
-      return;
-    }
-    if (ch === "}" || ch === "]") {
-      structureStack = [];
-      structureInString = false;
-      structureEscaped = false;
+    if (structureNesting.track(ch.charCodeAt(0))) {
+      structureActive = false;
       closeStructuredSpeculation(records);
     }
   };
@@ -4351,9 +4347,9 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         return;
       }
       // 引号后面还有内容，说明是没做双写转义的 JSON 串，按结构化字段处理
-      structureStack = [open];
-      structureInString = false;
-      structureEscaped = false;
+      structureActive = true;
+      structureNesting ??= createCsvJsonNesting();
+      structureNesting.start(open.charCodeAt(0));
       processCharacter('"', records);
       processCharacter(ch, records);
       return;
@@ -4378,10 +4374,10 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
       // 吞掉整个文件那个风险是未加引号场景独有的。而被 JSON 转义过的内容
       // （`[\n\t\t\t\"名字\"` 这种双重编码）开头就是反斜杠，卡在白名单上
       // 就会丢掉保护，然后在第一个 `",` 处被当成字段收尾。
-      if (specInQuotes || isJsonStructureLead(open, ch)) {
-        structureStack = [open];
-        structureInString = false;
-        structureEscaped = false;
+      if (specInQuotes || isCsvJsonStructureLead(open.charCodeAt(0), ch.charCodeAt(0))) {
+        structureActive = true;
+        structureNesting ??= createCsvJsonNesting();
+        structureNesting.start(open.charCodeAt(0));
         processCharacter(ch, records);
         return;
       }
@@ -4428,7 +4424,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
 
     if (pendingQuote) {
       pendingQuote = false;
-      if (structureStack.length) {
+      if (structureActive) {
         appendStructuredCharacter('"', records);
         if (ch === '"') return;
         processCharacter(ch, records);
@@ -4459,7 +4455,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         pendingQuote = true;
         return;
       }
-      if (structureStack.length) {
+      if (structureActive) {
         appendStructuredCharacter(ch, records);
         return;
       }
@@ -4491,7 +4487,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
       return;
     }
 
-    if (structureStack.length) {
+    if (structureActive) {
       appendStructuredCharacter(ch, records);
       return;
     }
@@ -4595,7 +4591,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         endSpeculation();
       }
       const unclosedStructuredField = specMode === "structure" && (
-        structureStack.length > 0 || Boolean(structurePendingOpen)
+        structureActive || Boolean(structurePendingOpen)
       );
       if (unclosedStructuredField) rollbackSpeculation(records);
       diagnostics = {
@@ -6609,19 +6605,55 @@ function createCsvSpeculationLines(delimiterCode, skipMultibyte = false) {
 
 // `{` / `[` 只有后面真的跟着 JSON 才进入结构化模式，
 // 避免 `[TODO`、`{草稿` 这类普通文本吞掉整个文件。
-function isJsonStructureLead(open, next) {
-  if (open === "{") return next === '"' || next === "}";
+function isCsvJsonStructureLead(openCode, nextCode) {
+  if (openCode === 0x7b) return nextCode === 0x22 || nextCode === 0x7d;
   return (
-    next === '"' ||
-    next === "{" ||
-    next === "[" ||
-    next === "]" ||
-    next === "-" ||
-    next === "t" ||
-    next === "f" ||
-    next === "n" ||
-    (next >= "0" && next <= "9")
+    nextCode === 0x22 || nextCode === 0x7b || nextCode === 0x5b || nextCode === 0x5d ||
+    nextCode === 0x2d || nextCode === 0x74 || nextCode === 0x66 || nextCode === 0x6e ||
+    (nextCode >= 0x30 && nextCode <= 0x39)
   );
+}
+
+function canAcceptCsvJsonStructure(text, columnCount, allowUnescapedQuote) {
+  if (!columnCount) return false;
+  // 只有在同一引号字段的第一条物理行允许内部引号未双写。
+  if (allowUnescapedQuote) return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function createCsvJsonNesting() {
+  const stack = [];
+  let inString = false;
+  let escaped = false;
+  return {
+    start(openCode) {
+      stack.length = 0;
+      stack.push(openCode);
+      inString = false;
+      escaped = false;
+    },
+    track(code) {
+      if (escaped) {
+        escaped = false;
+      } else if (inString) {
+        if (code === 0x5c) escaped = true;
+        else if (code === 0x22) inString = false;
+      } else if (code === 0x22) {
+        inString = true;
+      } else if (code === 0x7b || code === 0x5b) {
+        stack.push(code);
+      } else if (code === 0x7d || code === 0x5d) {
+        const open = stack.pop();
+        return !stack.length || (code === 0x7d ? open !== 0x7b : open !== 0x5b);
+      }
+      return false;
+    },
+  };
 }
 
 // options.strict：完全按 RFC4180 解析，不做 JSON、Markdown 围栏、反斜杠转义
@@ -6643,9 +6675,8 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   let skipLineFeed = false;
   let codeFence = false;
   let backtickRun = 0;
-  let structureStack = [];
-  let structureInString = false;
-  let structureEscaped = false;
+  let structureActive = false;
+  let structureNesting;
   let structurePendingOpen = "";
   let structurePendingQuote = false;
   let specMode = "";
@@ -6688,17 +6719,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   };
 
   const closeStructuredSpeculation = (records) => {
-    let validJson = false;
-    try {
-      JSON.parse(specBuffer);
-      validJson = true;
-    } catch (error) {
-      // 括号配平不代表内容就是 JSON；普通文本优先回到标准 CSV 规则。
-    }
-    // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
-    // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-    const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
-    if (!accept || !learnedColumns) {
+    if (!canAcceptCsvJsonStructure(specBuffer, learnedColumns, specInQuotes && speculationLines.isFirstLine)) {
       rollbackSpeculation(records);
       return;
     }
@@ -6715,9 +6736,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     endSpeculation();
     structurePendingOpen = "";
     structurePendingQuote = false;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     codeFence = false;
     backtickRun = 0;
     pendingQuote = false;
@@ -6751,9 +6770,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
     skipLineFeed = false;
     codeFence = false;
     backtickRun = 0;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     structurePendingOpen = "";
     toleranceDisabled = false;
     endSpeculation();
@@ -6762,33 +6779,8 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
   const appendStructuredCharacter = (ch, records) => {
     field += ch;
     started = true;
-    if (structureEscaped) {
-      structureEscaped = false;
-      return;
-    }
-    if (structureInString) {
-      if (ch === "\\") structureEscaped = true;
-      else if (ch === '"') structureInString = false;
-      return;
-    }
-    if (ch === '"') {
-      structureInString = true;
-      return;
-    }
-    if (ch === "{" || ch === "[") {
-      structureStack.push(ch);
-      return;
-    }
-    const open = structureStack.at(-1);
-    if ((ch === "}" && open === "{") || (ch === "]" && open === "[")) {
-      structureStack.pop();
-      if (!structureStack.length) closeStructuredSpeculation(records);
-      return;
-    }
-    if (ch === "}" || ch === "]") {
-      structureStack = [];
-      structureInString = false;
-      structureEscaped = false;
+    if (structureNesting.track(ch.charCodeAt(0))) {
+      structureActive = false;
       closeStructuredSpeculation(records);
     }
   };
@@ -6829,9 +6821,9 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         return;
       }
       // 引号后面还有内容，说明是没做双写转义的 JSON 串，按结构化字段处理
-      structureStack = [open];
-      structureInString = false;
-      structureEscaped = false;
+      structureActive = true;
+      structureNesting ??= createCsvJsonNesting();
+      structureNesting.start(open.charCodeAt(0));
       processCharacter('"', records);
       processCharacter(ch, records);
       return;
@@ -6856,10 +6848,10 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
       // 吞掉整个文件那个风险是未加引号场景独有的。而被 JSON 转义过的内容
       // （`[\n\t\t\t\"名字\"` 这种双重编码）开头就是反斜杠，卡在白名单上
       // 就会丢掉保护，然后在第一个 `",` 处被当成字段收尾。
-      if (specInQuotes || isJsonStructureLead(open, ch)) {
-        structureStack = [open];
-        structureInString = false;
-        structureEscaped = false;
+      if (specInQuotes || isCsvJsonStructureLead(open.charCodeAt(0), ch.charCodeAt(0))) {
+        structureActive = true;
+        structureNesting ??= createCsvJsonNesting();
+        structureNesting.start(open.charCodeAt(0));
         processCharacter(ch, records);
         return;
       }
@@ -6906,7 +6898,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
 
     if (pendingQuote) {
       pendingQuote = false;
-      if (structureStack.length) {
+      if (structureActive) {
         appendStructuredCharacter('"', records);
         if (ch === '"') return;
         processCharacter(ch, records);
@@ -6937,7 +6929,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         pendingQuote = true;
         return;
       }
-      if (structureStack.length) {
+      if (structureActive) {
         appendStructuredCharacter(ch, records);
         return;
       }
@@ -6969,7 +6961,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
       return;
     }
 
-    if (structureStack.length) {
+    if (structureActive) {
       appendStructuredCharacter(ch, records);
       return;
     }
@@ -7073,7 +7065,7 @@ function createCsvRecordParser(delimiter = ",", options = {}) {
         endSpeculation();
       }
       const unclosedStructuredField = specMode === "structure" && (
-        structureStack.length > 0 || Boolean(structurePendingOpen)
+        structureActive || Boolean(structurePendingOpen)
       );
       if (unclosedStructuredField) rollbackSpeculation(records);
       diagnostics = {
@@ -7599,21 +7591,6 @@ function normalizeDecodedCsvCell(text, flags, complete = true) {
   return value;
 }
 
-function isJsonStructureLeadByte(open, next) {
-  if (open === BYTE_OPEN_BRACE) return next === BYTE_QUOTE || next === BYTE_CLOSE_BRACE;
-  return (
-    next === BYTE_QUOTE ||
-    next === BYTE_OPEN_BRACE ||
-    next === BYTE_OPEN_BRACKET ||
-    next === BYTE_CLOSE_BRACKET ||
-    next === 0x2d ||
-    next === 0x74 ||
-    next === 0x66 ||
-    next === 0x6e ||
-    (next >= 0x30 && next <= 0x39)
-  );
-}
-
 // 大文件路径的记录解析器，与 shared/csv-utils.js 的 createCsvRecordParser 一一对应，
 // 区别只在于它吐出的是字节偏移 descriptor，从不 materialize 字符串——500 MiB 上限、
 // 常驻内存约 1.1 倍文件体积，是这条路径存在的全部理由。
@@ -7651,9 +7628,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   let backtickRun = 0;
   let leadingFenceEligible = true;
   let leadingBacktickCount = 0;
-  let structureStack = [];
-  let structureInString = false;
-  let structureEscaped = false;
+  let structureActive = false;
+  let structureNesting;
   let structurePendingOpen = 0;
   let structurePendingQuote = false;
   let specMode = "";
@@ -7719,17 +7695,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   };
 
   const closeStructuredSpeculation = () => {
-    let validJson = false;
-    try {
-      JSON.parse(sourceDecoder.decode(specBytes.subarray(0, specLength)));
-      validJson = true;
-    } catch (error) {
-      // 括号配平不代表内容就是 JSON；普通文本优先回到标准 CSV 规则。
-    }
-    // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
-    // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-    const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
-    if (!accept || !expectedColumns) {
+    const text = sourceDecoder.decode(specBytes.subarray(0, specLength));
+    if (!canAcceptCsvJsonStructure(text, expectedColumns, specInQuotes && speculationLines.isFirstLine)) {
       rollbackSpeculation();
       return;
     }
@@ -7737,33 +7704,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   };
 
   const updateStructuredState = (byte) => {
-    if (structureEscaped) {
-      structureEscaped = false;
-      return;
-    }
-    if (structureInString) {
-      if (byte === BYTE_BACKSLASH) structureEscaped = true;
-      else if (byte === BYTE_QUOTE) structureInString = false;
-      return;
-    }
-    if (byte === BYTE_QUOTE) {
-      structureInString = true;
-      return;
-    }
-    if (byte === BYTE_OPEN_BRACE || byte === BYTE_OPEN_BRACKET) {
-      structureStack.push(byte);
-      return;
-    }
-    const open = structureStack.at(-1);
-    if ((byte === BYTE_CLOSE_BRACE && open === BYTE_OPEN_BRACE) || (byte === BYTE_CLOSE_BRACKET && open === BYTE_OPEN_BRACKET)) {
-      structureStack.pop();
-      if (!structureStack.length) closeStructuredSpeculation();
-      return;
-    }
-    if (byte === BYTE_CLOSE_BRACE || byte === BYTE_CLOSE_BRACKET) {
-      structureStack = [];
-      structureInString = false;
-      structureEscaped = false;
+    if (structureNesting.track(byte)) {
+      structureActive = false;
       closeStructuredSpeculation();
     }
   };
@@ -7789,9 +7731,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     backtickRun = 0;
     leadingFenceEligible = true;
     leadingBacktickCount = 0;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     structurePendingOpen = 0;
     structurePendingQuote = false;
     toleranceDisabled = false;
@@ -7835,9 +7775,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     endSpeculation();
     structurePendingOpen = 0;
     structurePendingQuote = false;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     codeFence = false;
     backtickRun = 0;
     leadingBacktickCount = 0;
@@ -7901,7 +7839,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
 
     if (pendingQuote) {
       pendingQuote = false;
-      if (structureStack.length) {
+      if (structureActive) {
         updateStructuredState(BYTE_QUOTE);
         if (byte === BYTE_QUOTE) {
           appendFieldByte(byte);
@@ -7936,9 +7874,9 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
         processByte(byte, offset);
         return;
       }
-      structureStack = [open];
-      structureInString = false;
-      structureEscaped = false;
+      structureActive = true;
+      structureNesting ??= createCsvJsonNesting();
+      structureNesting.start(open);
       processByte(BYTE_QUOTE, offset - 1);
       processByte(byte, offset);
       return;
@@ -7959,10 +7897,10 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
       structurePendingOpen = 0;
       // 引号内放宽前瞻：字段边界已由引号定界，`[2024上半年` 吞掉整个文件
       // 那个风险是未加引号场景独有的。
-      if (specInQuotes || isJsonStructureLeadByte(open, byte)) {
-        structureStack = [open];
-        structureInString = false;
-        structureEscaped = false;
+      if (specInQuotes || isCsvJsonStructureLead(open, byte)) {
+        structureActive = true;
+        structureNesting ??= createCsvJsonNesting();
+        structureNesting.start(open);
         processByte(byte, offset);
         return;
       }
@@ -7975,9 +7913,9 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     // GB18030 双字节字符的次字节和 ASCII 标点重叠，必须整字符跳过再判断。
     if (sourceIsMultiByteLead && byte >= 0x81 && byte <= 0xfe) {
       pendingTrailByte = true;
-      if (structureStack.length) appendStructuredByte(byte);
+      if (structureActive) appendStructuredByte(byte);
       else appendFieldByte(byte);
-      if (!inQuotes && !codeFence && !structureStack.length) leadingFenceEligible = false;
+      if (!inQuotes && !codeFence && !structureActive) leadingFenceEligible = false;
       return;
     }
 
@@ -7987,7 +7925,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
         pendingQuote = true;
         return;
       }
-      if (structureStack.length) {
+      if (structureActive) {
         appendStructuredByte(byte);
         return;
       }
@@ -8018,7 +7956,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
       return;
     }
 
-    if (structureStack.length) {
+    if (structureActive) {
       appendStructuredByte(byte);
       return;
     }
@@ -8118,7 +8056,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
         endSpeculation();
       }
       const unclosedStructuredField = specMode === "structure" && (
-        structureStack.length > 0 || Boolean(structurePendingOpen)
+        structureActive || Boolean(structurePendingOpen)
       );
       if (unclosedStructuredField) rollbackSpeculation();
       diagnostics = {
@@ -10646,19 +10584,55 @@ self.onmessage = (event) => {
 
       // `{` / `[` 只有后面真的跟着 JSON 才进入结构化模式，
       // 避免 `[TODO`、`{草稿` 这类普通文本吞掉整个文件。
-      function isJsonStructureLead(open, next) {
-        if (open === "{") return next === '"' || next === "}";
+      function isCsvJsonStructureLead(openCode, nextCode) {
+        if (openCode === 0x7b) return nextCode === 0x22 || nextCode === 0x7d;
         return (
-          next === '"' ||
-          next === "{" ||
-          next === "[" ||
-          next === "]" ||
-          next === "-" ||
-          next === "t" ||
-          next === "f" ||
-          next === "n" ||
-          (next >= "0" && next <= "9")
+          nextCode === 0x22 || nextCode === 0x7b || nextCode === 0x5b || nextCode === 0x5d ||
+          nextCode === 0x2d || nextCode === 0x74 || nextCode === 0x66 || nextCode === 0x6e ||
+          (nextCode >= 0x30 && nextCode <= 0x39)
         );
+      }
+
+      function canAcceptCsvJsonStructure(text, columnCount, allowUnescapedQuote) {
+        if (!columnCount) return false;
+        // 只有在同一引号字段的第一条物理行允许内部引号未双写。
+        if (allowUnescapedQuote) return true;
+        try {
+          JSON.parse(text);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function createCsvJsonNesting() {
+        const stack = [];
+        let inString = false;
+        let escaped = false;
+        return {
+          start(openCode) {
+            stack.length = 0;
+            stack.push(openCode);
+            inString = false;
+            escaped = false;
+          },
+          track(code) {
+            if (escaped) {
+              escaped = false;
+            } else if (inString) {
+              if (code === 0x5c) escaped = true;
+              else if (code === 0x22) inString = false;
+            } else if (code === 0x22) {
+              inString = true;
+            } else if (code === 0x7b || code === 0x5b) {
+              stack.push(code);
+            } else if (code === 0x7d || code === 0x5d) {
+              const open = stack.pop();
+              return !stack.length || (code === 0x7d ? open !== 0x7b : open !== 0x5b);
+            }
+            return false;
+          },
+        };
       }
 
       // options.strict：完全按 RFC4180 解析，不做 JSON、Markdown 围栏、反斜杠转义
@@ -10680,9 +10654,8 @@ self.onmessage = (event) => {
         let skipLineFeed = false;
         let codeFence = false;
         let backtickRun = 0;
-        let structureStack = [];
-        let structureInString = false;
-        let structureEscaped = false;
+        let structureActive = false;
+        let structureNesting;
         let structurePendingOpen = "";
         let structurePendingQuote = false;
         let specMode = "";
@@ -10725,17 +10698,7 @@ self.onmessage = (event) => {
         };
 
         const closeStructuredSpeculation = (records) => {
-          let validJson = false;
-          try {
-            JSON.parse(specBuffer);
-            validJson = true;
-          } catch (error) {
-            // 括号配平不代表内容就是 JSON；普通文本优先回到标准 CSV 规则。
-          }
-          // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
-          // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-          const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
-          if (!accept || !learnedColumns) {
+          if (!canAcceptCsvJsonStructure(specBuffer, learnedColumns, specInQuotes && speculationLines.isFirstLine)) {
             rollbackSpeculation(records);
             return;
           }
@@ -10752,9 +10715,7 @@ self.onmessage = (event) => {
           endSpeculation();
           structurePendingOpen = "";
           structurePendingQuote = false;
-          structureStack = [];
-          structureInString = false;
-          structureEscaped = false;
+          structureActive = false;
           codeFence = false;
           backtickRun = 0;
           pendingQuote = false;
@@ -10788,9 +10749,7 @@ self.onmessage = (event) => {
           skipLineFeed = false;
           codeFence = false;
           backtickRun = 0;
-          structureStack = [];
-          structureInString = false;
-          structureEscaped = false;
+          structureActive = false;
           structurePendingOpen = "";
           toleranceDisabled = false;
           endSpeculation();
@@ -10799,33 +10758,8 @@ self.onmessage = (event) => {
         const appendStructuredCharacter = (ch, records) => {
           field += ch;
           started = true;
-          if (structureEscaped) {
-            structureEscaped = false;
-            return;
-          }
-          if (structureInString) {
-            if (ch === "\\") structureEscaped = true;
-            else if (ch === '"') structureInString = false;
-            return;
-          }
-          if (ch === '"') {
-            structureInString = true;
-            return;
-          }
-          if (ch === "{" || ch === "[") {
-            structureStack.push(ch);
-            return;
-          }
-          const open = structureStack.at(-1);
-          if ((ch === "}" && open === "{") || (ch === "]" && open === "[")) {
-            structureStack.pop();
-            if (!structureStack.length) closeStructuredSpeculation(records);
-            return;
-          }
-          if (ch === "}" || ch === "]") {
-            structureStack = [];
-            structureInString = false;
-            structureEscaped = false;
+          if (structureNesting.track(ch.charCodeAt(0))) {
+            structureActive = false;
             closeStructuredSpeculation(records);
           }
         };
@@ -10866,9 +10800,9 @@ self.onmessage = (event) => {
               return;
             }
             // 引号后面还有内容，说明是没做双写转义的 JSON 串，按结构化字段处理
-            structureStack = [open];
-            structureInString = false;
-            structureEscaped = false;
+            structureActive = true;
+            structureNesting ??= createCsvJsonNesting();
+            structureNesting.start(open.charCodeAt(0));
             processCharacter('"', records);
             processCharacter(ch, records);
             return;
@@ -10893,10 +10827,10 @@ self.onmessage = (event) => {
             // 吞掉整个文件那个风险是未加引号场景独有的。而被 JSON 转义过的内容
             // （`[\n\t\t\t\"名字\"` 这种双重编码）开头就是反斜杠，卡在白名单上
             // 就会丢掉保护，然后在第一个 `",` 处被当成字段收尾。
-            if (specInQuotes || isJsonStructureLead(open, ch)) {
-              structureStack = [open];
-              structureInString = false;
-              structureEscaped = false;
+            if (specInQuotes || isCsvJsonStructureLead(open.charCodeAt(0), ch.charCodeAt(0))) {
+              structureActive = true;
+              structureNesting ??= createCsvJsonNesting();
+              structureNesting.start(open.charCodeAt(0));
               processCharacter(ch, records);
               return;
             }
@@ -10943,7 +10877,7 @@ self.onmessage = (event) => {
 
           if (pendingQuote) {
             pendingQuote = false;
-            if (structureStack.length) {
+            if (structureActive) {
               appendStructuredCharacter('"', records);
               if (ch === '"') return;
               processCharacter(ch, records);
@@ -10974,7 +10908,7 @@ self.onmessage = (event) => {
               pendingQuote = true;
               return;
             }
-            if (structureStack.length) {
+            if (structureActive) {
               appendStructuredCharacter(ch, records);
               return;
             }
@@ -11006,7 +10940,7 @@ self.onmessage = (event) => {
             return;
           }
 
-          if (structureStack.length) {
+          if (structureActive) {
             appendStructuredCharacter(ch, records);
             return;
           }
@@ -11110,7 +11044,7 @@ self.onmessage = (event) => {
               endSpeculation();
             }
             const unclosedStructuredField = specMode === "structure" && (
-              structureStack.length > 0 || Boolean(structurePendingOpen)
+              structureActive || Boolean(structurePendingOpen)
             );
             if (unclosedStructuredField) rollbackSpeculation(records);
             diagnostics = {

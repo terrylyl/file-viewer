@@ -198,21 +198,6 @@ function normalizeDecodedCsvCell(text, flags, complete = true) {
   return value;
 }
 
-function isJsonStructureLeadByte(open, next) {
-  if (open === BYTE_OPEN_BRACE) return next === BYTE_QUOTE || next === BYTE_CLOSE_BRACE;
-  return (
-    next === BYTE_QUOTE ||
-    next === BYTE_OPEN_BRACE ||
-    next === BYTE_OPEN_BRACKET ||
-    next === BYTE_CLOSE_BRACKET ||
-    next === 0x2d ||
-    next === 0x74 ||
-    next === 0x66 ||
-    next === 0x6e ||
-    (next >= 0x30 && next <= 0x39)
-  );
-}
-
 // 大文件路径的记录解析器，与 shared/csv-utils.js 的 createCsvRecordParser 一一对应，
 // 区别只在于它吐出的是字节偏移 descriptor，从不 materialize 字符串——500 MiB 上限、
 // 常驻内存约 1.1 倍文件体积，是这条路径存在的全部理由。
@@ -250,9 +235,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   let backtickRun = 0;
   let leadingFenceEligible = true;
   let leadingBacktickCount = 0;
-  let structureStack = [];
-  let structureInString = false;
-  let structureEscaped = false;
+  let structureActive = false;
+  let structureNesting;
   let structurePendingOpen = 0;
   let structurePendingQuote = false;
   let specMode = "";
@@ -318,17 +302,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   };
 
   const closeStructuredSpeculation = () => {
-    let validJson = false;
-    try {
-      JSON.parse(sourceDecoder.decode(specBytes.subarray(0, specLength)));
-      validJson = true;
-    } catch (error) {
-      // 括号配平不代表内容就是 JSON；普通文本优先回到标准 CSV 规则。
-    }
-    // 同一物理行内允许兼容双重编码、内部引号未双写的 JSON；一旦跨过换行，
-    // 无效结构就不能仅凭后文偶然出现的闭括号成立，否则会把中间的真实记录吞掉。
-    const accept = validJson || (specInQuotes && speculationLines.isFirstLine);
-    if (!accept || !expectedColumns) {
+    const text = sourceDecoder.decode(specBytes.subarray(0, specLength));
+    if (!canAcceptCsvJsonStructure(text, expectedColumns, specInQuotes && speculationLines.isFirstLine)) {
       rollbackSpeculation();
       return;
     }
@@ -336,33 +311,8 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
   };
 
   const updateStructuredState = (byte) => {
-    if (structureEscaped) {
-      structureEscaped = false;
-      return;
-    }
-    if (structureInString) {
-      if (byte === BYTE_BACKSLASH) structureEscaped = true;
-      else if (byte === BYTE_QUOTE) structureInString = false;
-      return;
-    }
-    if (byte === BYTE_QUOTE) {
-      structureInString = true;
-      return;
-    }
-    if (byte === BYTE_OPEN_BRACE || byte === BYTE_OPEN_BRACKET) {
-      structureStack.push(byte);
-      return;
-    }
-    const open = structureStack.at(-1);
-    if ((byte === BYTE_CLOSE_BRACE && open === BYTE_OPEN_BRACE) || (byte === BYTE_CLOSE_BRACKET && open === BYTE_OPEN_BRACKET)) {
-      structureStack.pop();
-      if (!structureStack.length) closeStructuredSpeculation();
-      return;
-    }
-    if (byte === BYTE_CLOSE_BRACE || byte === BYTE_CLOSE_BRACKET) {
-      structureStack = [];
-      structureInString = false;
-      structureEscaped = false;
+    if (structureNesting.track(byte)) {
+      structureActive = false;
       closeStructuredSpeculation();
     }
   };
@@ -388,9 +338,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     backtickRun = 0;
     leadingFenceEligible = true;
     leadingBacktickCount = 0;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     structurePendingOpen = 0;
     structurePendingQuote = false;
     toleranceDisabled = false;
@@ -434,9 +382,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     endSpeculation();
     structurePendingOpen = 0;
     structurePendingQuote = false;
-    structureStack = [];
-    structureInString = false;
-    structureEscaped = false;
+    structureActive = false;
     codeFence = false;
     backtickRun = 0;
     leadingBacktickCount = 0;
@@ -500,7 +446,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
 
     if (pendingQuote) {
       pendingQuote = false;
-      if (structureStack.length) {
+      if (structureActive) {
         updateStructuredState(BYTE_QUOTE);
         if (byte === BYTE_QUOTE) {
           appendFieldByte(byte);
@@ -535,9 +481,9 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
         processByte(byte, offset);
         return;
       }
-      structureStack = [open];
-      structureInString = false;
-      structureEscaped = false;
+      structureActive = true;
+      structureNesting ??= createCsvJsonNesting();
+      structureNesting.start(open);
       processByte(BYTE_QUOTE, offset - 1);
       processByte(byte, offset);
       return;
@@ -558,10 +504,10 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
       structurePendingOpen = 0;
       // 引号内放宽前瞻：字段边界已由引号定界，`[2024上半年` 吞掉整个文件
       // 那个风险是未加引号场景独有的。
-      if (specInQuotes || isJsonStructureLeadByte(open, byte)) {
-        structureStack = [open];
-        structureInString = false;
-        structureEscaped = false;
+      if (specInQuotes || isCsvJsonStructureLead(open, byte)) {
+        structureActive = true;
+        structureNesting ??= createCsvJsonNesting();
+        structureNesting.start(open);
         processByte(byte, offset);
         return;
       }
@@ -574,9 +520,9 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
     // GB18030 双字节字符的次字节和 ASCII 标点重叠，必须整字符跳过再判断。
     if (sourceIsMultiByteLead && byte >= 0x81 && byte <= 0xfe) {
       pendingTrailByte = true;
-      if (structureStack.length) appendStructuredByte(byte);
+      if (structureActive) appendStructuredByte(byte);
       else appendFieldByte(byte);
-      if (!inQuotes && !codeFence && !structureStack.length) leadingFenceEligible = false;
+      if (!inQuotes && !codeFence && !structureActive) leadingFenceEligible = false;
       return;
     }
 
@@ -586,7 +532,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
         pendingQuote = true;
         return;
       }
-      if (structureStack.length) {
+      if (structureActive) {
         appendStructuredByte(byte);
         return;
       }
@@ -617,7 +563,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
       return;
     }
 
-    if (structureStack.length) {
+    if (structureActive) {
       appendStructuredByte(byte);
       return;
     }
@@ -717,7 +663,7 @@ function createCsvByteRecordParser(delimiterByte, options = {}) {
         endSpeculation();
       }
       const unclosedStructuredField = specMode === "structure" && (
-        structureStack.length > 0 || Boolean(structurePendingOpen)
+        structureActive || Boolean(structurePendingOpen)
       );
       if (unclosedStructuredField) rollbackSpeculation();
       diagnostics = {
