@@ -227,6 +227,7 @@ function applyQueryResult(result) {
   normalizeSelectionForCurrentView();
   els.rightStatus.textContent = `${visibleRows.length} / ${state.rows.length} 行 · ${state.headers.length} 列`;
   renderFilteredRowStats();
+  updateExportPanel();
   renderColumnOverview();
   renderGrid();
   renderDetail();

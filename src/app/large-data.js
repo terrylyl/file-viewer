@@ -188,10 +188,11 @@ function requestLargeRows(rowIndices, options = {}) {
 }
 
 async function getLargeDataRows(rowIndices) {
-  if (!isLargeDataMode()) return (rowIndices || []).map((rowIndex) => getDataRow(rowIndex));
+  if (!isLargeDataMode()) return Array.from(rowIndices || [], (rowIndex) => getDataRow(rowIndex));
   const rows = await requestLargeRows(rowIndices, { cache: false });
   const rowsByIndex = new Map(rows.map(({ rowIndex, row }) => [rowIndex, row]));
-  return (rowIndices || []).map((rowIndex) => rowsByIndex.get(rowIndex));
+  // 索引视图传入 Uint32Array，原生 map 会把整行强制转换成数字。
+  return Array.from(rowIndices || [], (rowIndex) => rowsByIndex.get(rowIndex));
 }
 
 function initializeLargeDataWorker(worker, rowCount, { onMessage, onFailure }) {

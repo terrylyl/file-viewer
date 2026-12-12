@@ -1,3 +1,164 @@
+function appendHighlightedText(parent, text, query) {
+  const value = text == null ? "" : String(text);
+  if (!query) {
+    parent.appendChild(document.createTextNode(value));
+    return;
+  }
+  const caseSensitive = els.caseSensitiveInput.checked;
+  const haystack = normalizeForSearch(value, caseSensitive);
+  const needle = normalizeForSearch(query, caseSensitive);
+  if (!needle) {
+    parent.appendChild(document.createTextNode(value));
+    return;
+  }
+  let offset = 0;
+  let found = haystack.indexOf(needle, offset);
+  while (found >= 0) {
+    if (found > offset) parent.appendChild(document.createTextNode(value.slice(offset, found)));
+    const mark = document.createElement("mark");
+    mark.textContent = value.slice(found, found + needle.length);
+    parent.appendChild(mark);
+    offset = found + needle.length;
+    found = haystack.indexOf(needle, offset);
+  }
+  if (offset < value.length) parent.appendChild(document.createTextNode(value.slice(offset)));
+}
+
+function appendHighlighted(parent, text, query) {
+  parent.textContent = "";
+  appendHighlightedText(parent, text, query);
+}
+
+function normalizeLinkHref(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  let href = text;
+  if (/^www\./i.test(href)) href = `https://${href}`;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(href)) href = `mailto:${href}`;
+  try {
+    const url = new URL(href);
+    return ["http:", "https:", "mailto:"].includes(url.protocol) ? url.href : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function detectCellLinks(text) {
+  const value = text == null ? "" : String(text);
+  const linkPattern = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi;
+  const segments = [];
+  let offset = 0;
+  let match;
+  while ((match = linkPattern.exec(value)) !== null) {
+    const raw = match[0];
+    const trailing = raw.match(/[.,;:!?)]*$/)?.[0] || "";
+    const linkText = trailing ? raw.slice(0, -trailing.length) : raw;
+    const href = normalizeLinkHref(linkText);
+    if (!href) continue;
+    if (match.index > offset) segments.push({ text: value.slice(offset, match.index) });
+    segments.push({ text: linkText, href });
+    if (trailing) segments.push({ text: trailing });
+    offset = match.index + raw.length;
+  }
+  if (offset < value.length) segments.push({ text: value.slice(offset) });
+  return segments.some((segment) => segment.href) ? segments : [];
+}
+
+function appendLinkedText(parent, text, query, forcedHref = "") {
+  const value = text == null ? "" : String(text);
+  const href = normalizeLinkHref(forcedHref);
+  const segments = href ? [{ text: value, href }] : detectCellLinks(value);
+  if (!segments.length) {
+    appendHighlighted(parent, value, query);
+    return;
+  }
+  parent.textContent = "";
+  for (const segment of segments) {
+    if (!segment.href) {
+      appendHighlightedText(parent, segment.text, query);
+      continue;
+    }
+    const anchor = document.createElement("a");
+    anchor.href = segment.href;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.title = segment.href;
+    appendHighlightedText(anchor, segment.text, query);
+    parent.appendChild(anchor);
+  }
+}
+
+function applyCellMetaStyle(element, meta) {
+  element.style.removeProperty("background-color");
+  element.style.removeProperty("color");
+  if (!meta) return;
+  if (meta.backgroundColor) element.style.backgroundColor = meta.backgroundColor;
+  if (meta.color) element.style.color = meta.color;
+}
+
+function sanitizeStyleAttribute(value) {
+  const allowed = new Set(["color", "background-color", "font-weight", "font-style", "text-decoration"]);
+  return String(value || "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const splitAt = part.indexOf(":");
+      if (splitAt < 0) return "";
+      const name = part.slice(0, splitAt).trim().toLowerCase();
+      const rawValue = part.slice(splitAt + 1).trim();
+      if (!allowed.has(name)) return "";
+      if (/url\s*\(|@import|expression\s*\(|javascript:/i.test(rawValue)) return "";
+      return `${name}: ${rawValue}`;
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
+function appendSanitizedExcelHtml(parent, html) {
+  const allowedTags = new Set(["span", "b", "strong", "i", "em", "u", "s", "sub", "sup", "br"]);
+  const template = document.createElement("template");
+  template.innerHTML = String(html || "");
+
+  const cleanNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.textContent || "");
+    if (node.nodeType !== Node.ELEMENT_NODE) return document.createDocumentFragment();
+
+    const sourceTag = node.tagName.toLowerCase();
+    if (sourceTag === "br") return document.createElement("br");
+    const targetTag = sourceTag === "font" ? "span" : sourceTag;
+    const fragment = document.createDocumentFragment();
+    if (!allowedTags.has(targetTag)) {
+      for (const child of node.childNodes) fragment.appendChild(cleanNode(child));
+      return fragment;
+    }
+
+    const element = document.createElement(targetTag);
+    const style = sanitizeStyleAttribute(node.getAttribute("style"));
+    if (style) element.setAttribute("style", style);
+    if (sourceTag === "font") {
+      const color = node.getAttribute("color");
+      if (color && !/url\s*\(|expression\s*\(|javascript:/i.test(color)) element.style.color = color;
+    }
+    for (const child of node.childNodes) element.appendChild(cleanNode(child));
+    return element;
+  };
+
+  for (const child of template.content.childNodes) parent.appendChild(cleanNode(child));
+}
+
+function renderCellDisplayContent(container, value, query, meta, options = {}) {
+  container.innerHTML = "";
+  const text = value == null ? "" : String(value);
+  applyCellMetaStyle(container, meta);
+  const hasInlineLink = Boolean(meta?.link) || detectCellLinks(text).length > 0;
+  if (meta?.html && options.allowHtml && !query && !hasInlineLink) {
+    appendSanitizedExcelHtml(container, meta.html);
+    return;
+  }
+  appendLinkedText(container, text, query, meta?.link || "");
+}
+
 function getLineCount(text) {
   if (!text) return 0;
   return String(text).split(/\r\n|\r|\n/).length;

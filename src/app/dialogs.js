@@ -20,6 +20,39 @@ function trapManagedDialogFocus(event) {
   }
 }
 
+function closeAddColumnPopover() {
+  els.addColumnPopover.classList.remove("open");
+  els.addColumnButton.setAttribute("aria-expanded", "false");
+}
+
+function setConcatenateValidation(errors = []) {
+  els.concatenateValidationStatus.textContent = errors.join("\n");
+}
+
+let concatenatePopoverResizeObserver;
+
+function positionConcatenateColumnPopover() {
+  if (!els.concatenateColumnPopover.classList.contains("open")) return;
+  placeAnchoredPopover(els.concatenateColumnPopover, els.concatenateColumnButton.getBoundingClientRect());
+}
+
+function closeConcatenateColumnPopover() {
+  concatenatePopoverResizeObserver?.disconnect();
+  els.concatenateColumnPopover.classList.remove("open");
+  els.concatenateColumnButton.setAttribute("aria-expanded", "false");
+  setConcatenateValidation();
+}
+
+function closeRowFilterPopover() {
+  els.rowFilterPopover.classList.remove("open");
+  els.rowFilterButton.setAttribute("aria-expanded", "false");
+}
+
+function closeExportPopover() {
+  els.exportPopover.classList.remove("open");
+  els.exportMenuButton.setAttribute("aria-expanded", "false");
+}
+
 function closeClipboardImportPopover() {
   els.clipboardImportPopover.classList.remove("open");
   els.clipboardImportButton.setAttribute("aria-expanded", "false");

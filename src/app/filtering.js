@@ -408,7 +408,6 @@ function renderFilteredRowStats() {
   els.filteredRowStats.textContent = parts.join(" · ");
   els.filteredRowStats.classList.toggle("warning", filterCount > 0 || searchActive || hiddenCount > 0 || rowWindowActive);
   renderActiveFilterBar();
-  updateExportPanel();
 }
 
 function excludeRows(rowIndexes, sourceLabel = "所选") {
@@ -514,11 +513,6 @@ function syncRowFilterControls() {
     els.rowFilterEndInput.value = String(rowWindow.end);
   }
   syncRowFilterDraftControls();
-}
-
-function closeRowFilterPopover() {
-  els.rowFilterPopover.classList.remove("open");
-  els.rowFilterButton.setAttribute("aria-expanded", "false");
 }
 
 function openRowFilterPopover(anchor = els.rowFilterButton) {

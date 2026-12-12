@@ -57,6 +57,7 @@ function createLargeDataApp({ realEditRefresh = false } = {}) {
       customColumns: new Map([[1, { type: "add-derived", mode: "empty" }]]),
       editedCells: new Map(),
       cellVersions: new Map(),
+      cellEditRevision: 0,
       cellMeta: new Map(),
       cellEdit: null,
       undoStack: [],
@@ -79,7 +80,7 @@ function createLargeDataApp({ realEditRefresh = false } = {}) {
   };
   vm.createContext(context);
   vm.runInContext([
-    extractFunctions("../src/app/state.js", ["isCurrentLoad"]),
+    extractFunctions("../src/app/state.js", ["isCurrentLoad", "getVisibleColumnIndexes", "isCustomColumn"]),
     extractFunctions("../src/app/dataset.js", ["beginLoad"]),
     readFileSync(new URL("../src/shared/cell-preview.js", import.meta.url), "utf8"),
     readFileSync(new URL("../src/shared/custom-columns.js", import.meta.url), "utf8"),
@@ -182,6 +183,33 @@ test("the grid identifies both indexed and edited preview samples as truncated",
   assert.equal(context.summarize(sample).isLong, true);
 });
 
+test("indexed caches evict old rows and discard stale previews after a column change", async () => {
+  const { context, state, worker, posted } = createLargeDataApp();
+  context.LARGE_FULL_ROW_CACHE_MAX_BYTES = 128;
+  context.LARGE_PREVIEW_CACHE_MAX_BYTES = 128;
+  context.LARGE_CELL_CACHE_MAX_BYTES = 128;
+  const data = state.largeData;
+  for (let rowIndex = 0; rowIndex < 3; rowIndex++) {
+    const value = String(rowIndex).repeat(30);
+    context.cacheLargeFullRow(rowIndex, [value]);
+    context.cacheLargePreview({ rowIndex, row: [value] });
+    context.cacheLargeCell({ rowIndex, columnIndex: 0, value });
+  }
+  for (const key of ["rowCache", "previewCache", "cellCache"]) {
+    assert.equal(data[key].size, 1);
+    assert.ok(data[key + "Bytes"] <= 128);
+  }
+  assert.deepEqual([...data.rowCache.keys()], [2]);
+  const pending = context.requestLargePreviews([0]);
+  context.resetLargeColumnCaches();
+  worker.onmessage({ data: { type: "previews", token: posted[0].token, rows: [{ rowIndex: 0, row: ["stale"] }] } });
+  assert.equal((await pending).length, 0);
+  for (const key of ["rowCache", "previewCache", "cellCache"]) {
+    assert.equal(data[key].size, 0);
+    assert.equal(data[key + "Bytes"], 0);
+  }
+});
+
 test("starting another load terminates the indexed session and settles its outstanding requests", async () => {
   const { context, state, worker } = createLargeDataApp();
   const rows = context.requestLargeRows([0]);
@@ -239,6 +267,41 @@ test("ordinary column scans use the current query Worker version", () => {
   ]);
 });
 
+test("indexed selection copy preserves reordered rows and columns in text and HTML", async () => {
+  const { context, visibleRows, state, posted, worker } = createLargeDataApp();
+  context.escapeHtml = String;
+  state.selectionRange = { type: "all" };
+  state.columnOrder = [1, 0];
+  visibleRows.replace(Uint32Array.of(2, 0), true);
+  const copying = context.getSelectionCopyPayload();
+  assert.deepEqual([...posted[0].indices], [2, 0]);
+  worker.onmessage({ data: { type: "rows", token: posted[0].token, rows: [
+    { rowIndex: 0, row: ["1", "first"] }, { rowIndex: 2, row: ["3", "last"] },
+  ] } });
+  const payload = await copying;
+  assert.equal(payload.plainText, "note\tid\r\nlast\t3\r\nfirst\t1");
+  assert.match(payload.html, />last<.*>3<.*>first<.*>1</);
+});
+
+test("streaming CSV aborts when cells change between batches of the same dataset", async () => {
+  const { context, state } = createLargeDataApp();
+  vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
+  state.file = { name: "active.csv" };
+  context.escapeCsv = String;
+  const events = [];
+  context.openTextFileWritable = async () => ({ writable: {
+    async write() { events.push("write"); },
+    async close() { events.push("close"); },
+    async abort() { events.push("abort"); },
+  } });
+  context.getLargeDataRows = async () => {
+    context.setCellValue(0, 1, "changed", { previousValue: "original" });
+    return [["1", "original"]];
+  };
+  await assert.rejects(context.exportFilteredCsv([0]), /数据已修改/);
+  assert.deepEqual(events, ["write", "abort"]);
+});
+
 test("a dataset switch aborts an unfinished streaming export", async () => {
   const { context, state, posted } = createLargeDataApp();
   state.file = { name: "old.csv", size: 1 };
@@ -294,6 +357,34 @@ test("split export reads ranges in visible order from an indexed view", () => {
   vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
   context.getExportSplitRanges = () => [{ start: 3, end: 4 }, { start: 1, end: 2 }];
   assert.deepEqual(Array.from(context.getFilteredExportRowGroups(), (rows) => [...rows]), [[6, 2], [8, 1]]);
+});
+
+test("split exports preserve the original column order and names across parts", async () => {
+  for (const format of ["csv", "xlsx"]) {
+    const { context, state } = createLargeDataApp();
+    state.largeData = null;
+    state.rows = [["1", "first"], ["2", "second"]];
+    state.columnOrder = [1, 0];
+    vm.runInContext(readFileSync(new URL("../src/app/export.js", import.meta.url), "utf8"), context);
+    context.els.exportFormatSelect = { value: format };
+    context.escapeCsv = String;
+    context.getFilteredExportRowGroups = () => [[0], [1]];
+    context.pickExportDirectory = async () => ({ directory: {} });
+    const parts = [];
+    function save(directory, name, content) {
+      parts.push(content);
+      state.columnOrder.reverse();
+      state.visibleColumns[1] = false;
+      state.headers[0] = "renamed";
+    }
+    context.saveTextFileToDirectory = (dir, name, chunks) => save(dir, name, chunks.join(""));
+    context.exportXlsxInWorker = async (matrix) => matrix.map((row) => row.join(",")).join("\r\n");
+    context.saveBinaryFileToDirectory = save;
+    context.closeExportPopover = () => {};
+    context.showToast = () => {};
+    await context.exportFilteredTable();
+    assert.deepEqual(parts, ["note,id\r\nfirst,1", "note,id\r\nsecond,2"], format);
+  }
 });
 
 test("a sheet switch within one workbook cannot mix split export parts", async () => {

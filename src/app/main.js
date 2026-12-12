@@ -160,6 +160,41 @@ function closeCommandPalette() {
   closeManagedDialog(els.commandPaletteBackdrop);
 }
 
+function isEditableShortcutTarget(target) {
+  if (!(target instanceof Element)) return false;
+  const tagName = target.tagName.toLowerCase();
+  return tagName === "input" || tagName === "textarea" || tagName === "select" || target.isContentEditable;
+}
+
+function handleCopyShortcut(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c") return;
+  if (isEditableShortcutTarget(event.target)) return;
+  if (!state.selected) return;
+  event.preventDefault();
+  copySelection();
+}
+
+function handleUndoShortcut(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+  if (isEditableShortcutTarget(event.target)) return;
+  if (event.shiftKey) {
+    if (!state.redoStack.length) return;
+    event.preventDefault();
+    redoLastAction();
+    return;
+  }
+  if (!state.undoStack.length) return;
+  event.preventDefault();
+  undoLastAction();
+}
+
+function handlePasteIntoCustomColumns(event) {
+  if (isEditableShortcutTarget(event.target)) return;
+  const text = event.clipboardData?.getData("text/plain") || "";
+  if (!text) return;
+  if (pasteClipboardTextIntoSelection(text)) event.preventDefault();
+}
+
 function handleWorkspaceShortcuts(event) {
   const key = event.key.toLocaleLowerCase();
   if ((event.ctrlKey || event.metaKey) && key === "k") {
@@ -204,7 +239,15 @@ els.emptyClipboardImportButton.addEventListener("click", (event) => openClipboar
 els.clipboardImportButton.addEventListener("click", (event) => openClipboardImportPopover(event.currentTarget));
 els.mobileToolsButton.addEventListener("click", toggleMobileTools);
 els.clearActiveFiltersButton.addEventListener("click", clearAllFilters);
-els.exportMenuButton.addEventListener("click", (event) => openExportPopover(event.currentTarget));
+els.exportMenuButton.addEventListener("click", (event) => {
+  if (els.exportMenuButton.disabled) return;
+  closeClipboardImportPopover();
+  closeAddColumnPopover();
+  closeConcatenateColumnPopover();
+  columnFilterMenu.close();
+  closeRowFilterPopover();
+  openExportPopover(event.currentTarget);
+});
 els.closeExportPopoverButton.addEventListener("click", closeExportPopover);
 els.exportFormatSelect.addEventListener("change", () => updateExportPanel());
 els.exportSplitModeSelect.addEventListener("change", () => updateExportPanel());
@@ -585,4 +628,5 @@ narrowViewportQuery.addEventListener?.("change", (event) => {
 syncAppDataState();
 renderColumnOverview();
 renderFilteredRowStats();
+updateExportPanel();
 renderGrid();

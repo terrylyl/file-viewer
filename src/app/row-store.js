@@ -121,6 +121,7 @@ function getCellVersion(rowIndex, columnIndex) {
 }
 
 function touchCellVersion(rowIndex, columnIndex) {
+  state.cellEditRevision += 1;
   const key = getCellKey(rowIndex, columnIndex);
   state.cellVersions.set(key, (state.cellVersions.get(key) || 0) + 1);
 }

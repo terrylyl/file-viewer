@@ -319,18 +319,8 @@ function updateExportPanel(options = {}) {
   els.exportCsvButton.disabled = !rowCount || !summary.partCount;
 }
 
-function closeExportPopover() {
-  els.exportPopover.classList.remove("open");
-  els.exportMenuButton.setAttribute("aria-expanded", "false");
-}
-
 function openExportPopover(anchor = els.exportMenuButton) {
   if (els.exportMenuButton.disabled) return;
-  closeClipboardImportPopover();
-  closeAddColumnPopover();
-  closeConcatenateColumnPopover();
-  columnFilterMenu.close();
-  closeRowFilterPopover();
   els.columnsPopover.classList.remove("open");
   els.columnsButton.setAttribute("aria-expanded", "false");
   // 视图行数会随筛选变化，每次打开都把越界的自定义范围裁回来；空列表先播一整段。
@@ -356,19 +346,23 @@ function getFilteredExportRowGroups() {
 }
 
 function captureExportDataset() {
-  const { loadToken, rows } = state;
-  return () => isCurrentLoad(loadToken) && rows === state.rows;
-}
-
-function ensureExportDataset(isCurrentDataset) {
-  if (!isCurrentDataset()) throw new Error("数据集已更换，导出已中止");
+  const { loadToken, rows, cellVersions, cellEditRevision } = state;
+  const visibleColumns = getVisibleColumnIndexes();
+  const headers = visibleColumns.map((col) => state.headers[col]);
+  const isCurrentDataset = () => isCurrentLoad(loadToken) && rows === state.rows;
+  function ensureUnchanged() {
+    if (!isCurrentDataset()) throw new Error("数据集已更换，导出已中止");
+    if (cellVersions !== state.cellVersions || cellEditRevision !== state.cellEditRevision) {
+      throw new Error("数据已修改，导出已中止。请重新导出，已保存的分卷会保留。");
+    }
+  }
+  return { visibleColumns, headers, isCurrentDataset, ensureUnchanged };
 }
 
 async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options = {}) {
   if (!state.rows.length) return;
-  const isCurrentDataset = captureExportDataset();
-  const visibleColumns = getVisibleColumnIndexes();
-  const header = visibleColumns.map((col) => escapeCsv(state.headers[col])).join(",");
+  const { visibleColumns, headers, isCurrentDataset, ensureUnchanged } = options.snapshot || captureExportDataset();
+  const header = headers.map((name) => escapeCsv(name)).join(",");
   if (isLargeDataMode()) {
     const indexes = Array.from(rowIndexes);
     const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
@@ -380,24 +374,24 @@ async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options 
     if (target.cancelled) return false;
     const parts = target.writable ? null : [header];
     try {
-      ensureExportDataset(isCurrentDataset);
+      ensureUnchanged();
       if (!target.writable && Number(state.file?.size || 0) > LARGE_EXPENSIVE_OPERATION_MAX_BYTES) {
         throw new Error("当前浏览器不支持流式保存；为避免内存溢出，超过 128 MiB 的大文件不能回退为内存导出。请使用支持文件保存选择器的 Chromium 浏览器。");
       }
       if (target.writable) await target.writable.write(`\ufeff${header}`);
       for (let start = 0; start < indexes.length; start += LARGE_EXPORT_BATCH_ROWS) {
-        ensureExportDataset(isCurrentDataset);
+        ensureUnchanged();
         const rows = await getLargeDataRows(indexes.slice(start, start + LARGE_EXPORT_BATCH_ROWS));
         for (const row of rows) {
-          ensureExportDataset(isCurrentDataset);
+          ensureUnchanged();
           const line = `\r\n${visibleColumns.map((col) => escapeCsv(row?.[col] ?? "")).join(",")}`;
           if (target.writable) await target.writable.write(line);
           else parts.push(line);
         }
-        ensureExportDataset(isCurrentDataset);
+        ensureUnchanged();
         setProgress(Math.min(0.98, (start + rows.length) / Math.max(1, indexes.length)), `导出 CSV · ${Math.min(start + rows.length, indexes.length).toLocaleString()} / ${indexes.length.toLocaleString()} 行`);
       }
-      ensureExportDataset(isCurrentDataset);
+      ensureUnchanged();
       if (target.writable) await target.writable.close();
       else if (!await saveTextFile(filename, parts)) return false;
       if (isCurrentDataset()) setProgress(1, "CSV 导出完成");
@@ -425,9 +419,8 @@ async function exportFilteredCsv(rowIndexes = visibleRows, suffix = "", options 
   return true;
 }
 
-function getFilteredExportMatrix(rowIndexes = visibleRows) {
-  const visibleColumns = getVisibleColumnIndexes();
-  const matrix = [visibleColumns.map((col) => state.headers[col])];
+function getFilteredExportMatrix(rowIndexes, { visibleColumns, headers }) {
+  const matrix = [headers];
   for (const rowIndex of rowIndexes) {
     const row = state.rows[rowIndex];
     matrix.push(visibleColumns.map((col) => row[col] || ""));
@@ -437,27 +430,27 @@ function getFilteredExportMatrix(rowIndexes = visibleRows) {
 
 async function exportFilteredXlsx(rowIndexes = visibleRows, suffix = "", options = {}) {
   if (!state.rows.length) return;
-  const isCurrentDataset = captureExportDataset();
+  const snapshot = options.snapshot || captureExportDataset();
+  const { visibleColumns, headers, ensureUnchanged } = snapshot;
   if (isLargeDataMode() && !canRunLargeExpensiveOperation()) {
     throw new Error("大文件暂不支持 XLSX 导出；XLSX 必须在内存中构建完整工作簿，请改用流式 CSV 导出。");
   }
   let matrix;
   if (isLargeDataMode()) {
-    const visibleColumns = getVisibleColumnIndexes();
-    matrix = [visibleColumns.map((col) => state.headers[col])];
+    matrix = [headers];
     const indexes = Array.from(rowIndexes);
     for (let start = 0; start < indexes.length; start += 500) {
       const rows = await getLargeDataRows(indexes.slice(start, start + 500));
-      ensureExportDataset(isCurrentDataset);
+      ensureUnchanged();
       matrix.push(...rows.map((row) => visibleColumns.map((col) => row?.[col] || "")));
       setProgress(Math.min(0.94, (start + rows.length) / Math.max(1, indexes.length) * 0.94), "准备 XLSX 导出");
     }
   } else {
-    matrix = getFilteredExportMatrix(rowIndexes);
+    matrix = getFilteredExportMatrix(rowIndexes, snapshot);
   }
   const base = state.file?.name ? state.file.name.replace(/\.[^.]+$/, "") : "filtered";
   const buffer = await exportXlsxInWorker(matrix);
-  ensureExportDataset(isCurrentDataset);
+  ensureUnchanged();
   const filename = `${base}-filtered${suffix}.xlsx`;
   const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   if (!options.directory) return saveBinaryFile(filename, buffer, mime);
@@ -485,7 +478,8 @@ function exportXlsxInWorker(matrix) {
 }
 
 async function exportFilteredTable() {
-  const isCurrentDataset = captureExportDataset();
+  const snapshot = captureExportDataset();
+  const { isCurrentDataset } = snapshot;
   const format = els.exportFormatSelect.value;
   try {
     const rowGroups = getFilteredExportRowGroups();
@@ -501,8 +495,9 @@ async function exportFilteredTable() {
       els.leftStatus.textContent = "已取消导出";
       return;
     }
-    const options = { directory: picked.directory };
+    const options = { directory: picked.directory, snapshot };
     for (let partIndex = 0; partIndex < rowGroups.length; partIndex += 1) {
+      snapshot.ensureUnchanged();
       const suffix = rowGroups.length > 1 ? `_part${partIndex + 1}` : "";
       const exported = format === "xlsx"
         ? await exportFilteredXlsx(rowGroups[partIndex], suffix, options)

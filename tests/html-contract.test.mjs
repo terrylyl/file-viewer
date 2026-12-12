@@ -901,7 +901,7 @@ test("filtered export can split output into multiple part files", () => {
   assert.match(html, /exportFilteredCsv\(rowGroups\[partIndex\],\s*suffix,\s*options\)/, "CSV export should receive the current part rows");
   assert.match(html, /exportFilteredXlsx\(rowGroups\[partIndex\],\s*suffix,\s*options\)/, "XLSX export should receive the current part rows");
   assert.match(html, /当前筛选结果为空，未导出文件/, "empty filtered exports should tell the user nothing was exported");
-  assert.match(html, /getFilteredExportMatrix\(rowIndexes = visibleRows\)/, "XLSX matrix helper should accept a row subset");
+  assert.match(html, /getFilteredExportMatrix\(rowIndexes, snapshot\)/, "XLSX matrix helper should accept a row subset");
   assert.match(html, /exportSplitCountInput\.disabled\s*=\s*!state\.rows\.length/, "split input should be enabled only after data is loaded");
 });
 

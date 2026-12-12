@@ -15,7 +15,7 @@ test("column drag commits the last pointer position and releases capture", () =>
     releasePointerCapture() { capture = null; },
   };
   const context = vm.createContext({
-    state, els: { headerRow }, document: { body: { style: {}, classList: { remove() {} } } },
+    state, getVisibleColumnIndexes: () => state.columnOrder, els: { headerRow }, document: { body: { style: {}, classList: { remove() {} } } },
     MIN_COL_WIDTH: 50, MAX_COL_WIDTH: 500, ROW_NUMBER_WIDTH: 40,
   });
   for (const name of ["table", "resize"]) {

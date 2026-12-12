@@ -345,6 +345,7 @@ const state = {
   renderQueued: false,
   headerDirty: true,
   cellVersions: new Map(),
+  cellEditRevision: 0,
   cellRenderCache: new Map(),
 };
 
@@ -377,6 +378,16 @@ function createLargeDataWorker() {
 
 function createExcelWorker() {
   return createInlineWorker("excel-worker-source");
+}
+
+function getVisibleColumnIndexes() {
+  const order = state.columnOrder.length ? state.columnOrder : state.headers.map((_, index) => index);
+  return order
+    .filter((index) => state.visibleColumns[index]);
+}
+
+function isCustomColumn(columnIndex) {
+  return state.customColumns.has(columnIndex);
 }
 
 function isCurrentLoad(loadToken) {

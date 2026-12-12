@@ -199,10 +199,6 @@ function createDefaultConcatenateItem(columnIndex = 0) {
   };
 }
 
-function setConcatenateValidation(errors = []) {
-  els.concatenateValidationStatus.textContent = errors.join("\n");
-}
-
 function resolveConcatenateItems(items) {
   const errors = [];
   const resolved = [];
@@ -283,11 +279,6 @@ function openAddColumnPopover(anchor) {
   placeAnchoredPopover(els.addColumnPopover, rect);
   els.newColumnNameInput.focus();
   els.newColumnNameInput.select();
-}
-
-function closeAddColumnPopover() {
-  els.addColumnPopover.classList.remove("open");
-  els.addColumnButton.setAttribute("aria-expanded", "false");
 }
 
 function getConcatenateMotionId(item) {
@@ -465,13 +456,6 @@ function renderConcatenateRows(options = {}) {
   animateConcatenateRowLayout(options.previousRects, options.enteringMotionId);
 }
 
-let concatenatePopoverResizeObserver;
-
-function positionConcatenateColumnPopover() {
-  if (!els.concatenateColumnPopover.classList.contains("open")) return;
-  placeAnchoredPopover(els.concatenateColumnPopover, els.concatenateColumnButton.getBoundingClientRect());
-}
-
 function openConcatenateColumnPopover() {
   if (!state.headers.length) return;
   state.concatenateSchemes = loadConcatenateSchemes();
@@ -495,13 +479,6 @@ function openConcatenateColumnPopover() {
   }
   els.concatenateColumnNameInput.focus();
   els.concatenateColumnNameInput.select();
-}
-
-function closeConcatenateColumnPopover() {
-  concatenatePopoverResizeObserver?.disconnect();
-  els.concatenateColumnPopover.classList.remove("open");
-  els.concatenateColumnButton.setAttribute("aria-expanded", "false");
-  setConcatenateValidation();
 }
 
 function reindexColumnSet(columns, removedColumnIndex) {

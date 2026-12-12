@@ -25,7 +25,7 @@ function createWorkspace() {
   for (const name of [
     "setMobileToolsExpanded", "clearAllColumnFilters", "invalidateColumnValueCache", "invalidateColumnProfileCache",
     "clearSelectionToSelected", "normalizeSelectionForCurrentView", "updateSearchColumns", "renderColumnPopover",
-    "renderColumnOverview", "renderFilteredRowStats", "renderGrid", "renderDetail", "checkForRecoveryDraft",
+    "renderColumnOverview", "renderFilteredRowStats", "updateExportPanel", "renderGrid", "renderDetail", "checkForRecoveryDraft",
     "setProgress", "finishWorkspaceReveal", "beginWorkspaceReveal",
   ]) context[name] = () => {};
   return { context, replies, ...vm.runInContext("({ state, els, visibleRows })", context) };

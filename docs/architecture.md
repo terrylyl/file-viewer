@@ -27,12 +27,12 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 ## Source Map
 
 - `index.template.html`: single-page shell with inline placeholders.
-- `src/app/state.js`: constants, DOM references, mutable application state, Worker factories, and load tokens.
+- `src/app/state.js` 提供常量、DOM 引用、应用状态、可见列和自定义列的只读查询、Worker 构造与加载世代。
 - `src/app/row-store.js` 管理分块和索引行代理、同步单元格读取、坐标键、元数据与编辑版本。
 - `src/app/large-data.js` 管理索引缓存、Worker 会话与按需读取。
 - `src/app/file-io.js`: downloads, File System Access saves, progress, toasts, and small formatting helpers.
 - `src/app/xlsx-zip.js`: reads the XLSX container without SheetJS — size limits and the XLSX-to-CSV conversion fallback.
-- `src/app/dialogs.js` 管理对话框、焦点、外部交互判定、浮层定位和剪贴板导入浮层的关闭。
+- `src/app/dialogs.js` 管理对话框、焦点、外部交互判定、浮层定位和关闭，以及拼接列浮层的尺寸观察与校验提示。
 - `src/app/filtering.js`: column-filter state, unique values, hidden rows, the row window, and the active-filter UI.
 - `src/app/view-query.js`: view recomputation — builds the request, drives the query Worker, falls back to the main thread, applies the result.
 - `src/app/visible-rows.js` 管理查询结果的可见行顺序，以及普通和索引模式的行位置缓存。
@@ -42,14 +42,14 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/editing.js` 管理单元格写入、批量编辑前的版本校验、撤销重做、标记及详情和预览界面。
 - `src/app/recovery-draft.js`: local edit-recovery drafts and the leave-page guard.
 - `src/app/clipboard.js` 负责复制选区、读取剪贴板、构造表格数据和粘贴到自定义列。
-- `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
+- `src/app/content-preview.js` 提供表格、详情与弹窗共用的文本高亮、链接、样式和富文本渲染。网格节点缓存仍由表格模块管理。
 - `src/app/column-filter-menu.js` 管理列筛选弹层、活动列、搜索草稿和界面事件的行为。
 - `src/app/columns.js` 管理列概览、派生与拼接列、列重命名和删除。
 - `src/app/dataset.js` 负责发布活动数据集、清理旧 Excel 工作簿、维护工作表选择器并协调界面更新。
 - `src/app/dataset-summary.js` 负责文件摘要与异常行统计，供数据集发布和编辑流程使用。
 - `src/app/import.js` 负责文件类型选择、读取、Worker 装载、Excel 工作表请求和剪贴板导入流程。
-- `src/app/export.js`: filtered CSV/XLSX export and split-range planning UI.
-- `src/app/main.js`: command palette, workspace shortcuts, event wiring, and application startup.
+- `src/app/export.js` 管理分卷配置与 CSV/XLSX 导出。一次导出固定行序、列序和表头。以加载世代和行存储识别文件或工作表切换，以单元格版本表引用和编辑计数识别列结构与内容变更。
+- `src/app/main.js` 负责命令面板、工作区快捷键、全局粘贴事件、事件绑定和应用启动。
 - `src/shared/*.js`: pure helpers reused by the main thread and Worker sources. `export-split.js` is the exception that only reaches the main thread — the build composes each target from the shared modules it actually needs, and no Worker plans export ranges.
 - `src/workers/*.js`: CSV/JSONL parsing, query/filtering/sorting, original-file offset-indexed large-text data, and Excel parsing Worker logic.
 - `vendor/xlsx.full.min.js`: reviewed, pinned SheetJS build input; it is integrity-checked before being inlined into the generated Excel Worker.
