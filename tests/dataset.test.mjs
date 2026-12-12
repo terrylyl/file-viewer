@@ -26,7 +26,7 @@ function createWorkspace() {
     "setMobileToolsExpanded", "clearAllColumnFilters", "invalidateColumnValueCache", "invalidateColumnProfileCache",
     "clearSelectionToSelected", "normalizeSelectionForCurrentView", "updateSearchColumns", "renderColumnPopover",
     "renderColumnOverview", "renderFilteredRowStats", "renderGrid", "renderDetail", "checkForRecoveryDraft",
-    "updateClipboardImportButton", "setProgress", "finishWorkspaceReveal", "beginWorkspaceReveal",
+    "setProgress", "finishWorkspaceReveal", "beginWorkspaceReveal",
   ]) context[name] = () => {};
   return { context, replies, ...vm.runInContext("({ state, els, visibleRows })", context) };
 }
@@ -45,6 +45,7 @@ test("an empty sheet replaces the old visible rows and selection without waiting
   assert.equal(els.rightStatus.textContent, "0 / 0 行 · 1 列");
   assert.ok(terminated);
   assert.ok(els.exportMenuButton.disabled);
+  assert.ok(els.clipboardImportButton.disabled, "a header-only sheet still occupies the workspace");
 });
 
 function prepareQuery(workspace) {

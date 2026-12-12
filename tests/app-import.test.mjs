@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const appSource = ["shared/issues", "app/state", "app/dataset", "app/import"].map((name) =>
+const appSource = ["shared/issues", "app/state", "app/dialogs", "app/clipboard", "app/dataset", "app/import"].map((name) =>
   readFileSync(new URL(`../src/${name}.js`, import.meta.url), "utf8"),
 ).join("\n\n");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -33,15 +33,69 @@ function createImportApp() {
     resetXlsxConversionOffer() {},
     setProgress: (...args) => progress.push(args),
     confirmDatasetReplacement: () => true,
-    closeClipboardImportPopover() {},
   });
   vm.runInContext(appSource, context);
+  const { els, state } = vm.runInContext("({ els, state })", context);
+  const classes = new Set();
+  els.clipboardImportPopover.classList = {
+    add: (name) => classes.add(name),
+    remove: (name) => classes.delete(name),
+    contains: (name) => classes.has(name),
+  };
+  els.clipboardImportButton.setAttribute = (key, value) => { els.clipboardImportButton[key] = value; };
   context.createCsvWorker = () => createWorker("buffer");
   context.createLargeDataWorker = () => createWorker("indexed");
   context.resetExcelWorkbook = () => {};
   context.setDataset = (result) => datasets.push(result);
-  return { context, workers, datasets, progress, title, detail, ...vm.runInContext("({ els, state })", context) };
+  return { context, workers, datasets, progress, title, detail, els, state };
 }
+
+test("clipboard import respects the header option and closes the popover on success", async () => {
+  for (const withHeader of [true, false]) {
+    const { context, datasets, els, state } = createImportApp();
+    Object.assign(context, {
+      closeAddColumnPopover() {}, closeConcatenateColumnPopover() {}, closeContextMenu() {},
+      columnFilterMenu: { close() {} }, placeAnchoredPopover() {},
+    });
+    els.columnsPopover.classList = { remove() {} };
+    els.columnsButton.setAttribute = () => {};
+    let focused = false;
+    els.confirmClipboardImportButton.focus = () => { focused = true; };
+    context.openClipboardImportPopover({ getBoundingClientRect: () => ({}) });
+    assert.ok(focused);
+    assert.ok(els.clipboardFirstRowHeaderInput.checked);
+    assert.ok(els.clipboardImportPopover.classList.contains("open"));
+    assert.equal(els.clipboardImportButton["aria-expanded"], "true");
+    context.navigator = { clipboard: { readText: async () => 'id\tnote\r\n1\t"two\nlines"' } };
+    els.clipboardFirstRowHeaderInput.checked = withHeader;
+    state.sourceFileHandle = {};
+    await context.importClipboardTable();
+    assert.equal(datasets.length, 1);
+    assert.deepEqual([...datasets[0].headers], withHeader ? ["id", "note"] : ["Column 1", "Column 2"]);
+    assert.equal(datasets[0].rows.length, withHeader ? 1 : 2);
+    assert.equal(datasets[0].rows.at(-1)[1], "two\nlines");
+    assert.equal(state.sourceFileHandle, null);
+    assert.equal(els.clipboardImportPopover.classList.contains("open"), false);
+    assert.equal(els.clipboardImportButton["aria-expanded"], "false");
+  }
+});
+
+test("clipboard import skips occupied workspaces and ignores reads superseded by another load", async () => {
+  const { context, datasets, state, els } = createImportApp();
+  let reads = 0;
+  context.navigator = { clipboard: { readText: async () => { reads += 1; return "old"; } } };
+  state.headers = ["existing"];
+  await context.importClipboardTable();
+  assert.equal(reads, 0);
+  state.headers = [];
+  const pending = context.importClipboardTable();
+  context.beginLoad();
+  els.leftStatus.textContent = "new load";
+  await pending;
+  assert.equal(reads, 1);
+  assert.equal(datasets.length, 0);
+  assert.equal(els.leftStatus.textContent, "new load");
+});
 
 test("TSV imports use the same overrides in buffered and indexed reads", async () => {
   for (const [size, mode] of [[100, "buffer"], [24 * 1024 * 1024, "indexed"]]) {

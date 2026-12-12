@@ -47,6 +47,13 @@ function setMobileToolsExpanded(expanded) {
   els.mobileToolsButton.textContent = expanded ? "收起工具" : "工具";
 }
 
+function updateClipboardImportButton() {
+  els.clipboardImportButton.disabled = Boolean(state.headers.length || state.rows.length);
+  els.clipboardImportButton.title = els.clipboardImportButton.disabled
+    ? "已载入数据；如需从剪贴板导入，请刷新页面"
+    : "从剪贴板导入表格";
+}
+
 function syncAppDataState() {
   const hasData = Boolean(state.headers.length || state.rows.length);
   els.appRoot.classList.toggle("has-data", hasData);

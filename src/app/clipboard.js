@@ -158,60 +158,6 @@ async function readClipboardText() {
   return navigator.clipboard.readText();
 }
 
-function updateClipboardImportButton() {
-  els.clipboardImportButton.disabled = Boolean(state.headers.length || state.rows.length);
-  els.clipboardImportButton.title = els.clipboardImportButton.disabled
-    ? "已载入数据；如需从剪贴板导入，请刷新页面"
-    : "从剪贴板导入表格";
-}
-
-function openClipboardImportPopover(anchor) {
-  if (state.headers.length || state.rows.length) {
-    els.leftStatus.textContent = "已载入数据；如需从剪贴板导入，请刷新页面";
-    return;
-  }
-  els.clipboardFirstRowHeaderInput.checked = true;
-  const rect = anchor.getBoundingClientRect();
-  els.columnsPopover.classList.remove("open");
-  els.columnsButton.setAttribute("aria-expanded", "false");
-  closeAddColumnPopover();
-  closeConcatenateColumnPopover();
-  columnFilterMenu.close();
-  closeContextMenu();
-  els.clipboardImportPopover.classList.add("open");
-  els.clipboardImportButton.setAttribute("aria-expanded", "true");
-  placeAnchoredPopover(els.clipboardImportPopover, rect);
-  els.confirmClipboardImportButton.focus();
-}
-
-function closeClipboardImportPopover() {
-  els.clipboardImportPopover.classList.remove("open");
-  els.clipboardImportButton.setAttribute("aria-expanded", "false");
-}
-
-async function importClipboardTable() {
-  if (state.headers.length || state.rows.length) {
-    els.leftStatus.textContent = "已载入数据；如需从剪贴板导入，请刷新页面";
-    return;
-  }
-  const loadToken = beginLoad();
-  resetExcelWorkbook();
-  try {
-    const text = await readClipboardText();
-    if (!isCurrentLoad(loadToken)) return;
-    const dataset = buildClipboardDataset(text, els.clipboardFirstRowHeaderInput.checked);
-    state.sourceFileHandle = null;
-    setDataset(dataset);
-    els.fileHint.textContent = dataset.file.name;
-    els.fileHint.title = "从剪贴板导入的表格";
-    closeClipboardImportPopover();
-    els.leftStatus.textContent = `已从剪贴板导入 ${dataset.rows.length.toLocaleString()} 行 × ${dataset.headers.length.toLocaleString()} 列`;
-  } catch (error) {
-    if (!isCurrentLoad(loadToken)) return;
-    els.leftStatus.textContent = `剪贴板导入失败：${error.message}`;
-  }
-}
-
 function pasteClipboardTextIntoSelection(text) {
   const pastedRows = parseClipboardTable(text);
   const pastedColumnCount = getPastedColumnCount(pastedRows);

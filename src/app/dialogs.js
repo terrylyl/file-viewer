@@ -20,6 +20,11 @@ function trapManagedDialogFocus(event) {
   }
 }
 
+function closeClipboardImportPopover() {
+  els.clipboardImportPopover.classList.remove("open");
+  els.clipboardImportButton.setAttribute("aria-expanded", "false");
+}
+
 function placeAnchoredPopover(popover, anchorRect, { alignEnd = false, allowAbove = false } = {}) {
   const width = popover.offsetWidth;
   const height = popover.offsetHeight;
