@@ -37,7 +37,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/view-query.js`: view recomputation — builds the request, drives the query Worker, falls back to the main thread, applies the result.
 - `src/app/visible-rows.js` 管理查询结果的可见行顺序，以及普通和索引模式的行位置缓存。
 - `src/app/profile.js`: column-profile requests, cache rendering, detail-panel mode switching, and profile filter actions.
-- `src/app/table.js`: cell rendering, selection, and virtualized grid rendering.
+- `src/app/table.js`: cell rendering, selection, column drag initiation, and virtualized grid rendering.
 - `src/app/resize.js`: column, modal, and detail-panel resize interactions.
 - `src/app/editing.js` 管理单元格写入、批量编辑前的版本校验、撤销重做、标记及详情和预览界面。
 - `src/app/recovery-draft.js`: local edit-recovery drafts and the leave-page guard.
@@ -45,7 +45,7 @@ Local serving is done by `scripts/serve.mjs`; static file access is enough for n
 - `src/app/content-preview.js`: JSON, Markdown, HTML, and code previews for the modal viewer.
 - `src/app/column-filter-menu.js` 管理列筛选弹层、活动列、搜索草稿和界面事件的行为。
 - `src/app/columns.js` 管理列概览、派生与拼接列、列重命名和删除。
-- `src/app/dataset.js` 负责发布活动数据集、重置随表状态并协调界面更新。
+- `src/app/dataset.js` 负责发布活动数据集、清理旧 Excel 工作簿、维护工作表选择器并协调界面更新。
 - `src/app/dataset-summary.js` 负责文件摘要与异常行统计，供数据集发布和编辑流程使用。
 - `src/app/import.js` 负责文件类型选择、读取、Worker 装载与 Excel 工作表请求。
 - `src/app/export.js`: filtered CSV/XLSX export and split-range planning UI.

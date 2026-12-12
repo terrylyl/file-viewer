@@ -11,6 +11,36 @@ function beginLoad() {
   return state.loadToken;
 }
 
+function updateSheetSelect(sheetNames = [], activeSheetName = "") {
+  state.excelSheetNames = sheetNames;
+  state.activeSheetName = activeSheetName;
+  els.sheetSelect.innerHTML = "";
+  if (!sheetNames.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "未加载";
+    els.sheetSelect.appendChild(option);
+    els.sheetSelect.disabled = true;
+    els.sheetSelectLabel.hidden = true;
+    return;
+  }
+  for (const sheetName of sheetNames) {
+    const option = document.createElement("option");
+    option.value = sheetName;
+    option.textContent = sheetName;
+    els.sheetSelect.appendChild(option);
+  }
+  els.sheetSelect.value = activeSheetName || sheetNames[0];
+  els.sheetSelect.disabled = sheetNames.length <= 1;
+  els.sheetSelectLabel.hidden = false;
+}
+
+function resetExcelWorkbook() {
+  if (state.excelWorker) state.excelWorker.terminate();
+  state.excelWorker = null;
+  updateSheetSelect([], "");
+}
+
 function setMobileToolsExpanded(expanded) {
   els.toolbar.classList.toggle("mobile-expanded", expanded);
   els.mobileToolsButton.setAttribute("aria-expanded", String(expanded));

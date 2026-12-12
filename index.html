@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-16abvGoILTJdE5oloauguswFVK0Uk7MnsinVOAUHmhk='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-Csjfi/4m0kDFjtj4QczGaCKC9hQmZxDaJPQnnibEqiM='; style-src 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
     <title>本地表格文件查看器</title>
     <style>
       @property --detail-width {
@@ -14973,6 +14973,22 @@ self.onmessage = (event) => {
         state.selectionDrag = null;
       }
 
+      function startResize(event) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const column = Number(event.currentTarget.dataset.column);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        state.resize = {
+          column,
+          startX: event.clientX,
+          startWidth: state.columnWidths[column] || DEFAULT_COL_WIDTH,
+          pointerId: event.pointerId,
+          handle: event.currentTarget,
+        };
+        document.body.style.cursor = "col-resize";
+      }
+
       function renderHeader() {
         const visibleColumns = getVisibleColumnIndexes();
         els.headerRow.innerHTML = "";
@@ -15223,22 +15239,6 @@ self.onmessage = (event) => {
         }).catch((error) => {
           if (data === state.largeData) els.leftStatus.textContent = `读取大文件预览失败：${error.message}`;
         });
-      }
-
-      function startResize(event) {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const column = Number(event.currentTarget.dataset.column);
-        event.currentTarget.setPointerCapture(event.pointerId);
-        state.resize = {
-          column,
-          startX: event.clientX,
-          startWidth: state.columnWidths[column] || DEFAULT_COL_WIDTH,
-          pointerId: event.pointerId,
-          handle: event.currentTarget,
-        };
-        document.body.style.cursor = "col-resize";
       }
 
       function getModalSplitBounds() {
@@ -18071,6 +18071,36 @@ self.onmessage = (event) => {
         return state.loadToken;
       }
 
+      function updateSheetSelect(sheetNames = [], activeSheetName = "") {
+        state.excelSheetNames = sheetNames;
+        state.activeSheetName = activeSheetName;
+        els.sheetSelect.innerHTML = "";
+        if (!sheetNames.length) {
+          const option = document.createElement("option");
+          option.value = "";
+          option.textContent = "未加载";
+          els.sheetSelect.appendChild(option);
+          els.sheetSelect.disabled = true;
+          els.sheetSelectLabel.hidden = true;
+          return;
+        }
+        for (const sheetName of sheetNames) {
+          const option = document.createElement("option");
+          option.value = sheetName;
+          option.textContent = sheetName;
+          els.sheetSelect.appendChild(option);
+        }
+        els.sheetSelect.value = activeSheetName || sheetNames[0];
+        els.sheetSelect.disabled = sheetNames.length <= 1;
+        els.sheetSelectLabel.hidden = false;
+      }
+
+      function resetExcelWorkbook() {
+        if (state.excelWorker) state.excelWorker.terminate();
+        state.excelWorker = null;
+        updateSheetSelect([], "");
+      }
+
       function setMobileToolsExpanded(expanded) {
         els.toolbar.classList.toggle("mobile-expanded", expanded);
         els.mobileToolsButton.setAttribute("aria-expanded", String(expanded));
@@ -18364,36 +18394,6 @@ self.onmessage = (event) => {
           recordsPath: fileKind === "JSON" ? els.jsonRecordsPathInput.value.trim() : "",
           encoding: els.encodingSelect.value,
         });
-      }
-
-      function updateSheetSelect(sheetNames = [], activeSheetName = "") {
-        state.excelSheetNames = sheetNames;
-        state.activeSheetName = activeSheetName;
-        els.sheetSelect.innerHTML = "";
-        if (!sheetNames.length) {
-          const option = document.createElement("option");
-          option.value = "";
-          option.textContent = "未加载";
-          els.sheetSelect.appendChild(option);
-          els.sheetSelect.disabled = true;
-          els.sheetSelectLabel.hidden = true;
-          return;
-        }
-        for (const sheetName of sheetNames) {
-          const option = document.createElement("option");
-          option.value = sheetName;
-          option.textContent = sheetName;
-          els.sheetSelect.appendChild(option);
-        }
-        els.sheetSelect.value = activeSheetName || sheetNames[0];
-        els.sheetSelect.disabled = sheetNames.length <= 1;
-        els.sheetSelectLabel.hidden = false;
-      }
-
-      function resetExcelWorkbook() {
-        if (state.excelWorker) state.excelWorker.terminate();
-        state.excelWorker = null;
-        updateSheetSelect([], "");
       }
 
       function applyExcelWorkerSheetResult(message, loadToken) {

@@ -625,6 +625,22 @@ function stopSelectionDrag() {
   state.selectionDrag = null;
 }
 
+function startResize(event) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const column = Number(event.currentTarget.dataset.column);
+  event.currentTarget.setPointerCapture(event.pointerId);
+  state.resize = {
+    column,
+    startX: event.clientX,
+    startWidth: state.columnWidths[column] || DEFAULT_COL_WIDTH,
+    pointerId: event.pointerId,
+    handle: event.currentTarget,
+  };
+  document.body.style.cursor = "col-resize";
+}
+
 function renderHeader() {
   const visibleColumns = getVisibleColumnIndexes();
   els.headerRow.innerHTML = "";

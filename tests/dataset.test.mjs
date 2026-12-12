@@ -132,3 +132,20 @@ test("a queued indexed scan error cannot update a replacement session", async ()
   await Promise.resolve();
   assert.deepEqual(replies, []);
 });
+
+test("resetting a workbook releases the worker and clears the previous sheet picker", () => {
+  const { context, state, els } = createWorkspace();
+  let terminated = 0;
+  state.excelWorker = { terminate() { terminated += 1; } };
+  context.updateSheetSelect(["A", "B"], "B");
+  assert.equal(els.sheetSelect.value, "B");
+  assert.equal(els.sheetSelect.disabled, false);
+  context.resetExcelWorkbook();
+  context.resetExcelWorkbook();
+  assert.equal(terminated, 1);
+  assert.equal(state.excelWorker, null);
+  assert.equal(state.excelSheetNames.length, 0);
+  assert.equal(state.activeSheetName, "");
+  assert.equal(els.sheetSelect.disabled, true);
+  assert.equal(els.sheetSelectLabel.hidden, true);
+});

@@ -41,7 +41,7 @@ async function runInMemoryPath(bytes) {
     delimiter: done.result.file.delimiter,
     headers: JSON.parse(JSON.stringify(done.result.headers)),
     rows: JSON.parse(JSON.stringify(done.result.rows)),
-    issues: done.result.issues.inconsistentRows.map((issue) => issue.type).sort(),
+    issues: Array.from(done.result.issues.inconsistentRows, (issue) => issue.type).sort(),
   };
 }
 
@@ -92,7 +92,7 @@ async function runLargeFilePath(bytes, chunkSize) {
     delimiter: loaded.result.file.delimiter,
     headers: JSON.parse(JSON.stringify(loaded.result.headers)),
     rows: JSON.parse(JSON.stringify(rows)),
-    issues: loaded.result.issues.inconsistentRows.map((issue) => issue.type).sort(),
+    issues: Array.from(loaded.result.issues.inconsistentRows, (issue) => issue.type).sort(),
   };
 }
 
@@ -108,6 +108,9 @@ const gb18030 = (...parts) => {
 const markdownTable = (rows) => Array.from({ length: rows }, (_, i) => `| 列A${i} | 列B${i} |`).join("\n");
 
 const SHAPES = [
+  ...["browser-smoke.csv", "complex-csv-boundaries-10x5.csv"].map((name) => [
+    name, new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url))),
+  ]),
   ["逗号基本表", utf8("a,b,c\n1,2,3\n4,5,6\n")],
   ["分号表", utf8("id;name;age\n1;a;2\n2;b;3\n")],
   ["竖线表", utf8("id|name|age\n1|a|2\n")],
@@ -155,22 +158,18 @@ const SHAPES = [
   ["超长 cell", utf8(`id,note\n1,${"x".repeat(60000)}\n2,ok\n`)],
 ];
 
-test("普通路径与大文件路径逐形态结果一致", async () => {
-  const mismatches = [];
-
+// 两条路径可能同时回归。用改动前的真实输出独立校验，禁止随构建自动更新。
+test("普通路径与大文件路径分别保持 5f5c3eb 的 CSV 解析结果", async () => {
+  const baseline = JSON.parse(
+    readFileSync(new URL("./fixtures/csv-results-5f5c3eb.json", import.meta.url), "utf8"),
+    (_, value) => value?.repetitions ? value.text.repeat(value.repetitions) : value,
+  );
+  assert.deepEqual(Object.keys(baseline).sort(), SHAPES.map(([name]) => name).sort());
   for (const [name, bytes] of SHAPES) {
-    // 分块大小取质数，顺带覆盖跨流分块边界
-    const [inMemory, largeFile] = [await runInMemoryPath(bytes), await runLargeFilePath(bytes, 17)];
-    for (const key of ["encoding", "delimiter", "headers", "rows", "issues"]) {
-      const left = JSON.stringify(inMemory[key]);
-      const right = JSON.stringify(largeFile[key]);
-      if (left === right) continue;
-      const trim = (value) => (value && value.length > 160 ? `${value.slice(0, 160)}…` : value);
-      mismatches.push(`${name} / ${key}\n    普通  : ${trim(left)}\n    大文件: ${trim(right)}`);
-    }
+    assert.deepEqual(await runInMemoryPath(bytes), baseline[name], name + " / 普通路径");
+    // 质数分块覆盖跨流分块边界。
+    assert.deepEqual(await runLargeFilePath(bytes, 17), baseline[name], name + " / 大文件路径");
   }
-
-  assert.deepEqual(mismatches, [], `两条解析路径结果不一致：\n  ${mismatches.join("\n  ")}`);
 });
 
 test("两条 CSV 路径只采纳能恢复表头列数的公式合并", async () => {
